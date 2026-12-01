@@ -20,7 +20,9 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
     /**
      * Create a new job instance.
      */
-    public function __construct(public WhatsAppWebhookEvent $webhookEvent) {}
+    public function __construct(public WhatsAppWebhookEvent $webhookEvent)
+    {
+    }
 
     /**
      * Execute the job.
@@ -35,7 +37,7 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
         $handledAnyChange = false;
 
         foreach ($entries as $entry) {
-            if (! is_array($entry)) {
+            if (!is_array($entry)) {
                 continue;
             }
 
@@ -53,7 +55,7 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
                     continue;
                 }
 
-                if (! is_array($change) || ($change['field'] ?? null) !== 'messages') {
+                if (!is_array($change) || ($change['field'] ?? null) !== 'messages') {
                     continue;
                 }
 
@@ -69,7 +71,7 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
                 );
 
                 foreach ($value['messages'] ?? [] as $message) {
-                    if (! is_array($message)) {
+                    if (!is_array($message)) {
                         continue;
                     }
 
@@ -93,7 +95,7 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
                 }
 
                 foreach ($value['statuses'] ?? [] as $status) {
-                    if (! is_array($status)) {
+                    if (!is_array($status)) {
                         continue;
                     }
 
@@ -160,7 +162,7 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
         $indexed = [];
 
         foreach ($contacts as $contact) {
-            if (! is_array($contact)) {
+            if (!is_array($contact)) {
                 continue;
             }
 
