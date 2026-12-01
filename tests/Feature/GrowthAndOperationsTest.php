@@ -12,15 +12,19 @@ use App\Domains\Marketplace\Models\InstalledAgent;
 use App\Domains\WhatsApp\Enums\WhatsAppAccountStatus;
 use App\Domains\WhatsApp\Models\WhatsAppAccount;
 use App\Enums\BusinessRole;
+use App\Livewire\Auth\Login;
 use App\Livewire\Inbox\TeamInbox;
 use App\Livewire\KnowledgeHub\KnowledgeManager;
 use App\Livewire\Marketplace\OnboardingWizard;
+use App\Livewire\Profile\UserProfile;
 use App\Livewire\Team\TeamManager;
 use App\Livewire\WhatsApp\AccountsManager;
 use App\Models\Business;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -150,6 +154,57 @@ class GrowthAndOperationsTest extends TestCase
         $this->assertFalse($business->users()->whereKey($existingOutsider->id)->exists());
     }
 
+    public function test_invited_member_with_temporary_password_must_change_password_on_login(): void
+    {
+        $owner = User::factory()->create();
+        $business = Business::factory()->create();
+        $business->users()->attach($owner->id, ['role' => BusinessRole::Owner->value]);
+
+        $this->actingAs($owner);
+
+        Livewire::test(TeamManager::class)
+            ->set('inviteName', 'Temp Staff')
+            ->set('inviteEmail', 'temp.staff@example.com')
+            ->set('inviteRole', BusinessRole::Operator->value)
+            ->set('invitePassword', 'TempPass#2026')
+            ->call('inviteMember')
+            ->assertHasNoErrors()
+            ->assertSet('temporaryPassword', 'TempPass#2026')
+            ->assertSet('invitePassword', '');
+
+        $staff = User::query()->where('email', 'temp.staff@example.com')->firstOrFail();
+        $this->assertTrue($staff->must_change_password);
+        $this->assertTrue(Hash::check('TempPass#2026', $staff->password));
+
+        Auth::logout();
+        session()->invalidate();
+        session()->regenerateToken();
+
+        Livewire::test(Login::class)
+            ->set('email', 'temp.staff@example.com')
+            ->set('password', 'TempPass#2026')
+            ->call('authenticate')
+            ->assertRedirect(route('profile.index'));
+
+        $this->get('/dashboard')->assertRedirect(route('profile.index'));
+        $this->get('/profile')
+            ->assertOk()
+            ->assertSee('Password update required');
+
+        Livewire::test(UserProfile::class)
+            ->set('newPassword', 'PermanentPass#2026')
+            ->set('newPassword_confirmation', 'PermanentPass#2026')
+            ->call('changePassword')
+            ->assertHasNoErrors()
+            ->assertSet('statusMessage', 'Password updated successfully.');
+
+        $staff->refresh();
+        $this->assertFalse($staff->must_change_password);
+        $this->assertTrue(Hash::check('PermanentPass#2026', $staff->password));
+
+        $this->get('/dashboard')->assertOk();
+    }
+
     public function test_team_inbox_sends_approved_template_past_24h_window_and_still_blocks_opted_out(): void
     {
         Http::fake([
@@ -271,7 +326,7 @@ class GrowthAndOperationsTest extends TestCase
             ->set('importUrl', 'https://example-clinic.test/services')
             ->call('importFromWebsite')
             ->assertHasNoErrors()
-            ->assertSee('added 1 new entry');
+            ->assertSeeInOrder(['Read 1', 'page', 'and added', '1 new', 'entry.']);
 
         $htmlSource = KnowledgeSource::query()
             ->where('business_id', $business->id)

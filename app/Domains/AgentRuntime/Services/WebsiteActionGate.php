@@ -7,7 +7,6 @@ use App\Domains\AgentRuntime\Models\AgentTaskRun;
 use App\Domains\AgentRuntime\Models\AgentTaskStep;
 use App\Domains\AgentRuntime\Services\Llm\LlmManager;
 use App\Domains\Inbox\Models\Conversation;
-use App\Domains\Inbox\Models\ConversationNote;
 use App\Domains\Integrations\Enums\AppointmentStatus;
 use App\Domains\Integrations\Enums\IntegrationStatus;
 use App\Domains\Integrations\Enums\ToolKind;
@@ -222,21 +221,6 @@ class WebsiteActionGate
 
         $arguments = (array) $pending['arguments'];
 
-        // The time may have been taken while we waited for the answer.
-        $state = $this->runner->calendarState($tool, $arguments, $agent->business);
-
-        if ($state === McpToolRunner::CALENDAR_UNKNOWN) {
-            $this->log($taskRun, 'calendar_check', false, $arguments, ['state' => $state]);
-
-            return $this->handOver('The booking time could not be checked against the calendar.');
-        }
-
-        if ($state === McpToolRunner::CALENDAR_BUSY) {
-            $this->log($taskRun, 'calendar_check', false, $arguments, ['state' => $state]);
-
-            return new WebsiteActionOutcome('Sorry, that time has just become unavailable, so nothing was booked. Which other time suits you?');
-        }
-
         try {
             $result = $this->mcp->callTool($this->connection($tool, $agent), $tool->name, $arguments);
         } catch (McpException $exception) {
@@ -250,17 +234,6 @@ class WebsiteActionGate
 
         if ($result['is_error']) {
             return $this->handOver("{$tool->name} was refused by the website: ".Str::limit($result['text'], 200));
-        }
-
-        if ($tool->kind === ToolKind::Booking
-            && $this->connection($tool, $agent)->write_bookings_to_calendar
-            && ! $this->runner->addToCalendar($tool, $arguments, $agent->business, $contactPhone, $result['text'])
-            && $conversationId !== null) {
-            ConversationNote::query()->create([
-                'conversation_id' => $conversationId,
-                'user_id' => null,
-                'body' => 'The website booking succeeded but could not be added to the calendar. Please add it by hand.',
-            ]);
         }
 
         $this->syncLocalAppointment($agent, $tool, $arguments, $contactPhone, $conversationId, $result['text']);
@@ -345,7 +318,9 @@ class WebsiteActionGate
                     category: 'appointment_booked',
                     title: "New WhatsApp booking: {$appointment->patient_name}",
                     body: "{$appointment->service_name} on {$scheduledDate} at {$scheduledTime} ({$appointment->reference_code})",
-                    url: route('appointments.index'),
+                    url: $conversationId !== null
+                        ? route('inbox.index', ['conversation' => $conversationId])
+                        : route('inbox.index'),
                     severity: 'info',
                 );
             }

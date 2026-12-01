@@ -2,7 +2,7 @@
 
 namespace App\Livewire;
 
-use App\Domains\Integrations\Enums\AppointmentStatus;
+use App\Domains\Inbox\Enums\ConversationHandlingMode;
 use App\Domains\Marketplace\Enums\InstalledAgentStatus;
 use App\Domains\Marketplace\Models\AgentTemplate;
 use App\Domains\WhatsApp\Enums\WhatsAppAccountStatus;
@@ -39,14 +39,16 @@ class Dashboard extends Component
             ->whereNull('resolved_at')
             ->count() ?? 0;
 
-        $appointmentsCount = $business?->appointments()->count() ?? 0;
-        $whatsappAppointmentsCount = $business?->appointments()->bookedViaWhatsApp()->count() ?? 0;
-        $pendingAppointmentsCount = $business?->appointments()
-            ->where('status', AppointmentStatus::PendingApproval->value)
+        $conversationsCount = $business?->conversations()->count() ?? 0;
+        $aiConversationsCount = $business?->conversations()
+            ->where('handling_mode', ConversationHandlingMode::Ai->value)
             ->count() ?? 0;
-        $recentAppointments = $business?->appointments()
-            ->with('installedAgent')
-            ->latest('id')
+        $handoverConversationsCount = $business?->conversations()
+            ->where('handling_mode', ConversationHandlingMode::Human->value)
+            ->count() ?? 0;
+        $recentConversations = $business?->conversations()
+            ->with('contact')
+            ->latest('last_message_at')
             ->limit(5)
             ->get() ?? collect();
 
@@ -81,10 +83,10 @@ class Dashboard extends Component
             'activeAgentsCount' => $activeAgentsCount,
             'knowledgeCount' => $knowledgeCount,
             'openAlertsCount' => $openAlertsCount,
-            'appointmentsCount' => $appointmentsCount,
-            'whatsappAppointmentsCount' => $whatsappAppointmentsCount,
-            'pendingAppointmentsCount' => $pendingAppointmentsCount,
-            'recentAppointments' => $recentAppointments,
+            'conversationsCount' => $conversationsCount,
+            'aiConversationsCount' => $aiConversationsCount,
+            'handoverConversationsCount' => $handoverConversationsCount,
+            'recentConversations' => $recentConversations,
             'recommendedTemplates' => $recommendedTemplates,
         ]);
     }

@@ -4,6 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Enums\BusinessRole;
+use App\Services\RoleAccessService;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -30,6 +31,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_super_admin' => 'boolean',
+            'must_change_password' => 'boolean',
         ];
     }
 
@@ -88,9 +90,11 @@ class User extends Authenticatable
      */
     public function canManageWhatsAppFor(Business $business): bool
     {
-        $role = $this->roleFor($business);
-
-        return $role !== null && $role->canManageWhatsApp();
+        return app(RoleAccessService::class)->allows(
+            $this->roleFor($business),
+            RoleAccessService::PERMISSION_MANAGE_WHATSAPP,
+            $business,
+        );
     }
 
     /**
@@ -98,9 +102,23 @@ class User extends Authenticatable
      */
     public function canManageAgentsFor(Business $business): bool
     {
-        $role = $this->roleFor($business);
+        return app(RoleAccessService::class)->allows(
+            $this->roleFor($business),
+            RoleAccessService::PERMISSION_MANAGE_AGENTS,
+            $business,
+        );
+    }
 
-        return $role !== null && $role->canManageAgents();
+    /**
+     * Determine whether the user can manage team members and workspace role settings.
+     */
+    public function canManageTeamFor(Business $business): bool
+    {
+        return app(RoleAccessService::class)->allows(
+            $this->roleFor($business),
+            RoleAccessService::PERMISSION_MANAGE_TEAM,
+            $business,
+        );
     }
 
     /**
@@ -108,8 +126,22 @@ class User extends Authenticatable
      */
     public function canOperateInboxFor(Business $business): bool
     {
-        $role = $this->roleFor($business);
+        return app(RoleAccessService::class)->allows(
+            $this->roleFor($business),
+            RoleAccessService::PERMISSION_OPERATE_INBOX,
+            $business,
+        );
+    }
 
-        return $role !== null && $role->canOperateInbox();
+    /**
+     * Determine whether the user can view outcomes analytics for the business.
+     */
+    public function canViewAnalyticsFor(Business $business): bool
+    {
+        return app(RoleAccessService::class)->allows(
+            $this->roleFor($business),
+            RoleAccessService::PERMISSION_VIEW_ANALYTICS,
+            $business,
+        );
     }
 }

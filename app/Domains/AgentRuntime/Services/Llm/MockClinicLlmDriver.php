@@ -28,53 +28,7 @@ class MockClinicLlmDriver implements LlmDriverInterface
         }
 
         $lower = Str::lower($lastUserMessage);
-        $collected = is_array($context['collected_data'] ?? null) ? $context['collected_data'] : [];
         $knowledge = is_array($context['knowledge'] ?? null) ? $context['knowledge'] : [];
-        $allowBooking = (bool) ($context['allow_booking'] ?? true);
-
-        if ($this->isAvailabilityQuery($lower) && $allowBooking) {
-            $date = $this->extractDate($lastUserMessage) ?? now()->addDay()->toDateString();
-
-            return new LlmDecision(
-                replyText: "Let me check open appointment slots for {$date}.",
-                intent: 'booking',
-                toolCall: [
-                    'name' => 'check_availability',
-                    'arguments' => ['scheduled_date' => $date],
-                ],
-            );
-        }
-
-        if ($allowBooking && ($this->isBookingIntent($lower) || ($collected['booking_in_progress'] ?? false) === true)) {
-            $updated = $this->mergeBookingDetails($collected, $lastUserMessage, $messages);
-            $missing = $this->missingBookingFields($updated);
-
-            if ($missing === []) {
-                return new LlmDecision(
-                    replyText: 'Checking slot availability and registering your appointment request...',
-                    intent: 'booking',
-                    toolCall: [
-                        'name' => 'create_booking',
-                        'arguments' => [
-                            'patient_name' => $updated['patient_name'],
-                            'patient_phone' => $updated['patient_phone'] ?? ($context['contact_phone'] ?? '+15550000000'),
-                            'service_name' => $updated['service_name'],
-                            'scheduled_date' => $updated['scheduled_date'],
-                            'scheduled_time' => $updated['scheduled_time'],
-                        ],
-                    ],
-                    raw: ['collected_data' => $updated],
-                );
-            }
-
-            $promptList = implode(', ', $missing);
-
-            return new LlmDecision(
-                replyText: "I would be glad to help schedule that. Could you please provide: {$promptList}?",
-                intent: 'booking',
-                raw: ['collected_data' => array_merge($updated, ['booking_in_progress' => true])],
-            );
-        }
 
         $matchedKnowledge = $this->findBestKnowledgeMatch($lower, $knowledge);
 
@@ -86,7 +40,7 @@ class MockClinicLlmDriver implements LlmDriverInterface
         }
 
         return new LlmDecision(
-            replyText: 'Hello! I can share approved clinic hours, services, and pricing, or help coordinate an appointment request. How can I assist you today?',
+            replyText: 'Hello! I can answer approved questions from our Knowledge Hub or connect you with our team in Team Inbox. How can I assist you today?',
             intent: 'general',
         );
     }

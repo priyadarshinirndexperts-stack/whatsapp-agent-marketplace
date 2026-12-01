@@ -136,8 +136,7 @@ class RealEstateLeadsTest extends TestCase
             $system = $request['messages'][0]['content'];
 
             return str_contains($system, 'Lead qualification (real estate)')
-                && str_contains($system, 'Green Meadows 3 BHK')
-                && str_contains($system, 'books a property SITE VISIT');
+                && str_contains($system, 'Green Meadows 3 BHK');
         });
     }
 
@@ -183,29 +182,6 @@ class RealEstateLeadsTest extends TestCase
         $this->assertSame(ConversationHandlingMode::Ai, Conversation::query()->sole()->handling_mode);
     }
 
-    public function test_site_visit_bookings_use_real_estate_wording(): void
-    {
-        [$business, $agent, $account] = $this->realEstateSetup();
-        $tomorrow = now()->addDay()->toDateString();
-
-        Http::fake([
-            'https://graph.facebook.com/*/messages' => Http::response(['messages' => [['id' => 'wamid.out.1']]]),
-            'https://llm.example/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => json_encode([
-                'reply_text' => 'Booking your visit.',
-                'intent' => 'booking',
-                'tool_call' => ['name' => 'create_booking', 'arguments' => [
-                    'patient_name' => 'Ravi', 'service_name' => 'Green Meadows', 'scheduled_date' => $tomorrow, 'scheduled_time' => '11:00',
-                ]],
-                'should_escalate' => false,
-            ])]]]]),
-        ]);
-
-        $this->sendInbound($account, 'wamid.in.1', "Book a visit to Green Meadows tomorrow at 11, I'm Ravi");
-
-        $reply = Message::query()->where('direction', 'outbound')->latest('id')->value('body');
-        $this->assertMatchesRegularExpression('/^Site visit request APT-\w+ to Green Meadows recorded for .* pending property advisor confirmation/', $reply);
-    }
-
     public function test_team_inbox_shows_lead_details_and_filters_hot_leads(): void
     {
         $operator = User::factory()->create();
@@ -240,7 +216,7 @@ class RealEstateLeadsTest extends TestCase
         Livewire::test(OnboardingWizard::class, ['installedAgent' => $agent])
             ->call('goToStep', 3)
             ->assertSee('Hand hot leads to a property advisor')
-            ->assertSee('Site visit slot check')
+            ->assertSee('Allow connected Website Tools (MCP) to handle bookings')
             ->set('handoverHotLeads', false)
             ->call('savePreferencesAndContinue')
             ->assertHasNoErrors();

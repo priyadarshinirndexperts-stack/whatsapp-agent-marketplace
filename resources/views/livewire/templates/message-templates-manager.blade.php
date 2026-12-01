@@ -3,34 +3,28 @@
         <div>
             <h1 class="text-2xl font-semibold text-slate-900">Message Templates</h1>
             <p class="mt-1 text-sm text-slate-600">
-                Customize prebuilt quick replies, 24-hour Meta WhatsApp templates, and website greetings for your team.
+                Manage Meta-verified WhatsApp templates, or create your own template and request Meta verification.
             </p>
         </div>
 
         @if ($canManage)
             <div class="flex flex-wrap items-center gap-2">
-                <select
-                    wire:model="importIndustry"
-                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700"
-                    aria-label="Starter pack industry"
-                >
-                    @foreach ($industries as $industryOption)
-                        <option value="{{ $industryOption }}">{{ $industryOption }}</option>
-                    @endforeach
-                </select>
                 <button
                     type="button"
-                    wire:click="importStarterPack"
-                    class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    wire:click="syncFromMeta"
+                    wire:loading.attr="disabled"
+                    wire:target="syncFromMeta"
+                    class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
-                    Load Starter Pack
+                    <span wire:loading.remove wire:target="syncFromMeta">Sync from Meta</span>
+                    <span wire:loading wire:target="syncFromMeta">Syncing...</span>
                 </button>
                 <button
                     type="button"
                     wire:click="startCreate"
                     class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700"
                 >
-                    + New Template
+                    + New Meta Template
                 </button>
             </div>
         @endif
@@ -52,7 +46,7 @@
         <section class="rounded-xl border border-emerald-200 bg-white p-6 shadow-sm">
             <div class="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
                 <h2 class="text-base font-semibold text-slate-900">
-                    {{ $editingTemplateId ? 'Customize Template' : 'Create New Template' }}
+                    {{ $editingTemplateId ? 'Customize Meta Template' : 'Create Custom Meta Template' }}
                 </h2>
                 <button type="button" wire:click="cancelEditor" class="text-xs font-medium text-slate-500 hover:text-slate-800">
                     Cancel
@@ -62,30 +56,31 @@
             <form wire:submit="saveTemplate" class="mt-4 space-y-4">
                 <div class="grid gap-4 sm:grid-cols-3">
                     <div>
-                        <label for="tplName" class="block text-xs font-medium text-slate-700">Template Name / Meta Slug</label>
+                        <label for="tplName" class="block text-xs font-medium text-slate-700">Template Name (Meta Slug)</label>
                         <input
                             id="tplName"
                             type="text"
                             wire:model="name"
-                            placeholder="e.g. Appointment Confirmed or appointment_reminder"
+                            placeholder="e.g. appointment_reminder"
                             required
                             class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                         >
+                        <p class="mt-1 text-[11px] text-slate-400">Lowercase letters, numbers, and underscores only.</p>
                         @error('name') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
                     </div>
 
                     <div>
-                        <label for="tplCategory" class="block text-xs font-medium text-slate-700">Usage Category</label>
+                        <label for="tplMetaCategory" class="block text-xs font-medium text-slate-700">Meta Category</label>
                         <select
-                            id="tplCategory"
-                            wire:model="category"
+                            id="tplMetaCategory"
+                            wire:model="metaCategory"
                             class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                         >
-                            @foreach ($categories as $cat)
-                                <option value="{{ $cat->value }}">{{ $cat->label() }}</option>
-                            @endforeach
+                            <option value="UTILITY">Utility (Bookings, updates, reminders)</option>
+                            <option value="MARKETING">Marketing (Offers, announcements)</option>
+                            <option value="AUTHENTICATION">Authentication (OTP / codes)</option>
                         </select>
-                        @error('category') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                        @error('metaCategory') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
                     </div>
 
                     <div>
@@ -108,25 +103,35 @@
                         id="tplBody"
                         wire:model="body"
                         rows="3"
-                        placeholder="Write your template copy. For 24h Meta templates, you can use @{{1}} for customer name."
+                        placeholder="Hi {{1}}, your appointment is confirmed for {{2}} at {{3}}."
                         required
                         class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     ></textarea>
+                    <p class="mt-1 text-[11px] text-slate-400">Use @{{1}}, @{{2}} for dynamic customer/booking details. Avoid starting or ending with a variable.</p>
                     @error('body') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <label class="inline-flex items-center gap-2 text-xs text-slate-700">
                         <input type="checkbox" wire:model="isActive" class="rounded border-slate-300 text-emerald-600">
-                        <span>Active in Team Inbox &amp; workspace dropdowns</span>
+                        <span>Active in Team Inbox 24h template picker</span>
                     </label>
 
-                    <div class="flex gap-2">
+                    <div class="flex flex-wrap gap-2">
                         <button type="button" wire:click="cancelEditor" class="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
                             Cancel
                         </button>
-                        <button type="submit" class="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800">
-                            {{ $editingTemplateId ? 'Save Changes' : 'Create Template' }}
+                        <button type="submit" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50">
+                            Save Draft
+                        </button>
+                        <button
+                            type="button"
+                            wire:click="saveAndSubmitToMeta"
+                            wire:loading.attr="disabled"
+                            wire:target="saveAndSubmitToMeta"
+                            class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                            Save &amp; Request Meta Verification
                         </button>
                     </div>
                 </div>
@@ -137,20 +142,21 @@
     <section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div class="flex flex-col justify-between gap-4 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
             <div class="flex flex-wrap gap-2">
-                <button
-                    type="button"
-                    wire:click="$set('categoryFilter', 'all')"
-                    class="rounded-lg px-3 py-1.5 text-xs font-medium transition {{ $categoryFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200' }}"
-                >
-                    All ({{ $counts['all'] }})
-                </button>
-                @foreach ($categories as $cat)
+                @php
+                    $tabs = [
+                        'all' => 'All',
+                        'approved' => 'Meta Verified',
+                        'pending' => 'Pending Review',
+                        'attention' => 'Draft / Needs Action',
+                    ];
+                @endphp
+                @foreach ($tabs as $key => $label)
                     <button
                         type="button"
-                        wire:click="$set('categoryFilter', '{{ $cat->value }}')"
-                        class="rounded-lg px-3 py-1.5 text-xs font-medium transition {{ $categoryFilter === $cat->value ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200' }}"
+                        wire:click="$set('statusFilter', '{{ $key }}')"
+                        class="rounded-lg px-3 py-1.5 text-xs font-medium transition {{ $statusFilter === $key ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200' }}"
                     >
-                        {{ $cat->label() }} ({{ $counts[$cat->value] ?? 0 }})
+                        {{ $label }} ({{ $counts[$key] ?? 0 }})
                     </button>
                 @endforeach
             </div>
@@ -165,32 +171,25 @@
 
         @if ($templates->isEmpty())
             <div class="py-10 text-center">
-                <p class="text-sm font-medium text-slate-700">No message templates match this filter.</p>
-                <p class="mt-1 text-xs text-slate-500">Use "Load Starter Pack" or "+ New Template" above to populate your library.</p>
+                <p class="text-sm font-medium text-slate-700">No Meta templates match this filter.</p>
+                <p class="mt-1 text-xs text-slate-500">Click "+ New Meta Template" to create one and request Meta verification, or "Sync from Meta".</p>
             </div>
         @else
             <div class="mt-5 grid gap-4 md:grid-cols-2">
                 @foreach ($templates as $tpl)
-                    @php
-                        $catBadge = match ($tpl->category) {
-                            \App\Domains\Inbox\Enums\MessageTemplateCategory::WhatsAppTemplate => 'bg-amber-100 text-amber-800',
-                            \App\Domains\Inbox\Enums\MessageTemplateCategory::WidgetGreeting => 'bg-sky-100 text-sky-800',
-                            default => 'bg-emerald-100 text-emerald-800',
-                        };
-                    @endphp
                     <div class="flex flex-col justify-between rounded-xl border p-4 {{ $tpl->is_active ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50 opacity-75' }}">
                         <div>
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <div class="flex flex-wrap items-center gap-1.5">
-                                    <span class="rounded-full px-2.5 py-0.5 text-[11px] font-medium {{ $catBadge }}">
-                                        {{ $tpl->category->label() }}
+                                    <span class="rounded-full px-2.5 py-0.5 text-[11px] font-medium {{ $tpl->meta_status?->badgeClasses() ?? 'bg-slate-100 text-slate-600' }}">
+                                        {{ $tpl->meta_status?->label() ?? 'Not sent to Meta yet' }}
+                                    </span>
+                                    <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium uppercase text-slate-600">
+                                        {{ $tpl->meta_category ?: 'UTILITY' }}
                                     </span>
                                     <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                                        {{ $tpl->is_prebuilt ? 'Prebuilt' : 'Custom' }}
+                                        {{ $tpl->is_prebuilt ? 'Starter' : 'Custom' }}
                                     </span>
-                                    @if ($tpl->industry)
-                                        <span class="text-[11px] text-slate-400">&middot; {{ $tpl->industry }}</span>
-                                    @endif
                                 </div>
 
                                 <span class="text-[11px] font-medium {{ $tpl->is_active ? 'text-emerald-700' : 'text-slate-500' }}">
@@ -198,21 +197,15 @@
                                 </span>
                             </div>
 
-                            <h3 class="mt-2.5 text-sm font-semibold text-slate-900">{{ $tpl->name }}</h3>
+                            <h3 class="mt-2.5 font-mono text-sm font-semibold text-slate-900">{{ $tpl->name }}</h3>
                             <p class="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-600">{{ $tpl->body }}</p>
 
-                            @if ($tpl->requiresMetaApproval())
-                                <div class="mt-3 flex flex-wrap items-center gap-2">
-                                    <span class="rounded-full px-2.5 py-0.5 text-[11px] font-medium {{ $tpl->meta_status?->badgeClasses() ?? 'bg-slate-100 text-slate-600' }}">
-                                        {{ $tpl->meta_status?->label() ?? 'Not sent to Meta yet' }}
-                                    </span>
-                                    @if ($tpl->meta_status_updated_at)
-                                        <span class="text-[11px] text-slate-400">{{ $tpl->meta_status_updated_at->diffForHumans() }}</span>
-                                    @endif
-                                </div>
-                                @if ($tpl->meta_rejection_reason)
-                                    <p class="mt-1.5 rounded-md bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800">{{ $tpl->meta_rejection_reason }}</p>
-                                @endif
+                            @if ($tpl->meta_status_updated_at)
+                                <p class="mt-2 text-[11px] text-slate-400">Meta status updated {{ $tpl->meta_status_updated_at->diffForHumans() }}</p>
+                            @endif
+
+                            @if ($tpl->meta_rejection_reason)
+                                <p class="mt-2 rounded-md bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800">{{ $tpl->meta_rejection_reason }}</p>
                             @endif
                         </div>
 
@@ -222,24 +215,14 @@
                                     <button type="button" wire:click="startEdit({{ $tpl->id }})" class="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
                                         Customize
                                     </button>
-                                    <button type="button" wire:click="duplicateTemplate({{ $tpl->id }})" class="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50">
-                                        Duplicate
-                                    </button>
-                                    @if ($tpl->requiresMetaApproval())
-                                        @if ($tpl->meta_status === null || $tpl->meta_status->canResubmit())
-                                            <button type="button" wire:click="submitToMeta({{ $tpl->id }})" wire:loading.attr="disabled" wire:target="submitToMeta({{ $tpl->id }})" class="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50">
-                                                {{ $tpl->meta_template_id === null ? 'Send to Meta' : 'Resubmit to Meta' }}
-                                            </button>
-                                        @endif
-                                        @if ($tpl->meta_template_id)
-                                            <button type="button" wire:click="refreshMetaStatus({{ $tpl->id }})" class="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50">
-                                                Check status
-                                            </button>
-                                        @endif
+                                    @if ($tpl->meta_status === null || $tpl->meta_status->canResubmit())
+                                        <button type="button" wire:click="submitToMeta({{ $tpl->id }})" wire:loading.attr="disabled" wire:target="submitToMeta({{ $tpl->id }})" class="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50">
+                                            {{ $tpl->meta_template_id === null ? 'Request Meta Verification' : 'Resubmit to Meta' }}
+                                        </button>
                                     @endif
-                                    @if ($tpl->category === \App\Domains\Inbox\Enums\MessageTemplateCategory::WidgetGreeting)
-                                        <button type="button" wire:click="applyWidgetGreeting({{ $tpl->id }})" class="rounded-md bg-sky-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-sky-700">
-                                            Apply to Website Button
+                                    @if ($tpl->meta_template_id)
+                                        <button type="button" wire:click="refreshMetaStatus({{ $tpl->id }})" class="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50">
+                                            Check status
                                         </button>
                                     @endif
                                 </div>

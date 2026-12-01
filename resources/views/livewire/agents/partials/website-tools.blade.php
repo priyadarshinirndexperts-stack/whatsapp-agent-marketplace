@@ -1,6 +1,6 @@
 {{--
     Lets the business connect its website's MCP server and grant the agent each tool.
-    Needs: $connection (?McpConnection with tools), $toolKinds, $hasCalendar, and the ManagesWebsiteTools trait on the component.
+    Needs: $connection (?McpConnection with tools), $toolKinds, and the ManagesWebsiteTools trait on the component.
 --}}
 <div class="space-y-4">
     <form wire:submit="connectMcp" class="grid gap-3 sm:grid-cols-2">
@@ -77,14 +77,6 @@
                     @endif
                 </div>
             @endforeach
-
-            <label class="flex items-start gap-2 text-xs text-slate-700">
-                <input type="checkbox" wire:model="writeBookingsToCalendar" class="mt-0.5 rounded border-slate-300 text-emerald-600">
-                <span>Also add confirmed bookings to my Google Calendar. Leave off if your website already adds them.</span>
-            </label>
-            <p class="text-[11px] text-slate-500">
-                {{ $hasCalendar ? 'Your calendar is connected: busy times are never booked.' : 'No calendar connected. Connect one under Calendar & Integrations to use it as a backup check.' }}
-            </p>
 
             <button type="submit" class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">Save tool permissions</button>
         </form>

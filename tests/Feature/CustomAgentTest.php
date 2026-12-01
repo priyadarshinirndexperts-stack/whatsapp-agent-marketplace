@@ -7,7 +7,6 @@ use App\Domains\AgentRuntime\Listeners\HandleWhatsAppMessageReceived;
 use App\Domains\AgentRuntime\Services\CustomAgentEngine;
 use App\Domains\Inbox\Models\Contact;
 use App\Domains\Inbox\Models\Conversation;
-use App\Domains\Inbox\Models\ConversationNote;
 use App\Domains\Inbox\Models\Message;
 use App\Domains\Integrations\Enums\IntegrationStatus;
 use App\Domains\Integrations\Enums\ToolKind;
@@ -294,37 +293,6 @@ class CustomAgentTest extends TestCase
         $this->say($agent, 'yes');
 
         $this->assertSame([], $this->toolCalls);
-    }
-
-    public function test_the_calendar_backup_stops_a_booking_over_a_busy_time(): void
-    {
-        $agent = $this->agentWithTools(['reserve_table' => ToolKind::Booking]);
-        $this->connectGoogle(busyFrom: '19:00', busyTo: '20:00');
-        $this->modelCalls('reserve_table', ['date' => '2026-12-01', 'time' => '19:30']);
-        $this->modelSays('That time is taken. Would 8:30pm suit you?');
-
-        $turn = $this->say($agent, 'Reserve tomorrow 7:30pm');
-
-        $this->assertSame('That time is taken. Would 8:30pm suit you?', $turn->replyText);
-        $this->assertSame([], $this->toolCalls);
-    }
-
-    public function test_a_confirmed_booking_is_made_on_the_website_then_added_to_the_calendar(): void
-    {
-        $agent = $this->agentWithTools(['reserve_table' => ToolKind::Booking]);
-        $agent->mcpConnection->update(['write_bookings_to_calendar' => true]);
-        $this->connectGoogle(busyFrom: '19:00', busyTo: '20:00');
-        $this->modelCalls('reserve_table', ['date' => '2026-12-01', 'time' => '21:00']);
-        $this->say($agent, 'Reserve tomorrow 9pm');
-        $this->modelSays('Booked.');
-
-        $this->say($agent->fresh(), 'yes');
-
-        $this->assertCount(1, $this->toolCalls);
-        Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/calendars/primary/events')
-            && $request['start']['dateTime'] === '2026-12-01T21:00:00+00:00'
-            && $request['end']['dateTime'] === '2026-12-01T21:30:00+00:00');
-        $this->assertSame(0, ConversationNote::query()->count());
     }
 
     public function test_details_from_an_earlier_visit_are_flagged_as_out_of_date(): void

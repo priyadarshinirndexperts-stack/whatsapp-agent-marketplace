@@ -8,7 +8,6 @@ use App\Domains\AgentRuntime\Models\AgentTaskRun;
 use App\Domains\AgentRuntime\Models\AgentTaskStep;
 use App\Domains\AgentRuntime\Services\Llm\LlmManager;
 use App\Domains\Inbox\Models\Conversation;
-use App\Domains\Inbox\Models\Message;
 use App\Domains\Integrations\Exceptions\McpException;
 use App\Domains\Integrations\Models\AgentTool;
 use App\Domains\KnowledgeHub\Services\KnowledgeRetriever;
@@ -27,9 +26,6 @@ class CustomAgentEngine
 {
     private const MAX_STEPS = 5;
 
-    /** A gap this long between messages means the customer has come back for a new visit. */
-    private const NEW_VISIT_AFTER_HOURS = 6;
-
     /** Built-in tools; a website tool with the same name is renamed. */
     private const RESERVED_TOOLS = ['search_knowledge', 'save_customer_details', 'handover_to_team'];
 
@@ -38,6 +34,7 @@ class CustomAgentEngine
         private KnowledgeRetriever $knowledge,
         private McpToolRunner $runner,
         private WebsiteActionGate $gate,
+        private ConversationVisits $visits,
     ) {}
 
     /**
@@ -138,17 +135,7 @@ class CustomAgentEngine
                         if ($missing !== []) {
                             $observation = 'Missing required input: '.implode(', ', $missing).'. Ask the customer for it. Do not guess.';
                         } elseif ($tool->kind->needsConfirmation()) {
-                            $blocked = $this->checkBooking($agent, $taskRun, $tool, $arguments, $knowledge);
-
-                            if ($blocked instanceof AgentTurnResult) {
-                                return $blocked;
-                            }
-
-                            if ($blocked === null) {
-                                return $this->reply($taskRun, $this->gate->holdForConfirmation($taskRun, $tool, $arguments, $response->text), $knowledge);
-                            }
-
-                            $observation = $blocked;
+                            return $this->reply($taskRun, $this->gate->holdForConfirmation($taskRun, $tool, $arguments, $response->text), $knowledge);
                         } else {
                             try {
                                 $result = $this->gate->read($agent, $taskRun, $tool, $arguments);
@@ -182,33 +169,6 @@ class CustomAgentEngine
     public function enabledTools(InstalledAgent $agent): Collection
     {
         return $this->gate->enabledTools($agent, self::RESERVED_TOOLS);
-    }
-
-    /**
-     * Null when a change may be offered for confirmation, a message for the model when it should offer
-     * something else, or a finished turn when staff must take over.
-     *
-     * @param  array<string, mixed>  $arguments
-     * @param  Collection<int, array<string, mixed>>  $knowledge
-     */
-    private function checkBooking(
-        InstalledAgent $agent,
-        AgentTaskRun $taskRun,
-        AgentTool $tool,
-        array $arguments,
-        Collection $knowledge,
-    ): AgentTurnResult|string|null {
-        $state = $this->runner->calendarState($tool, $arguments, $agent->business);
-
-        if ($state === McpToolRunner::CALENDAR_FREE) {
-            return null;
-        }
-
-        $this->log($taskRun, 'calendar_check', false, $arguments, ['state' => $state]);
-
-        return $state === McpToolRunner::CALENDAR_BUSY
-            ? 'The business calendar shows that time as busy, so it was not booked. Ask the customer for a different time.'
-            : $this->handOver($agent, $taskRun, 'The booking time could not be checked against the calendar.', $knowledge);
     }
 
     /**
@@ -303,7 +263,7 @@ class CustomAgentEngine
 
         Today ({$timezone}): {$now->format('l, Y-m-d H:i')}. Coming days: {$comingDays}.
         Customer's WhatsApp number: {$contactPhone}. Never ask for it, and never act for a different number.
-        {$this->earlierVisitNote($conversationId, $timezone)}
+        {$this->visits->earlierVisitNote($conversationId, $timezone)}
         {$abilities}
 
         Facts remembered about this customer:
@@ -322,38 +282,6 @@ class CustomAgentEngine
         - Write like a warm, helpful receptionist: reply in the customer's language, keep it short, ask for at most two missing details at a time, and never show internal names, IDs or raw data.
         - You may use WhatsApp formatting: *bold* for key details and short lists starting with •.
         PROMPT;
-    }
-
-    /**
-     * Warn the model when the chat history spans an earlier visit, so it confirms old dates, times and requests
-     * instead of reusing them. Empty when the conversation has had no long break.
-     */
-    private function earlierVisitNote(?int $conversationId, string $timezone): string
-    {
-        if ($conversationId === null) {
-            return '';
-        }
-
-        $times = Message::query()
-            ->where('conversation_id', $conversationId)
-            ->reorder('id', 'desc')
-            ->limit(max(1, (int) config('ai.memory_messages', 50)) + 1)
-            ->pluck('created_at')
-            ->filter()
-            ->values();
-
-        foreach ($times as $index => $time) {
-            $earlier = $times->get($index + 1);
-
-            if ($earlier !== null && $earlier->diffInHours($time) >= self::NEW_VISIT_AFTER_HOURS) {
-                $since = $time->copy()->setTimezone($timezone)->format('l, Y-m-d H:i');
-
-                return "\nThe customer came back on {$since} after a break. Messages before that are from an earlier visit: "
-                    ."do not reuse dates, times, services or other request details from them unless the customer repeats or confirms them now. Ask instead.\n";
-            }
-        }
-
-        return '';
     }
 
     /**

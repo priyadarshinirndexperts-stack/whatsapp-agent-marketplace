@@ -5,7 +5,6 @@ namespace App\Livewire\Analytics;
 use App\Domains\AgentRuntime\Enums\TaskRunStatus;
 use App\Domains\Inbox\Enums\ConversationHandlingMode;
 use App\Domains\Inbox\Enums\ConversationStatus;
-use App\Domains\Integrations\Enums\AppointmentStatus;
 use App\Models\Business;
 use App\Services\IndustryDashboardProfile;
 use Illuminate\Contracts\View\View;
@@ -22,6 +21,11 @@ class OutcomesAnalytics extends Component
     {
         $user = Auth::user();
         $business = $user?->currentBusiness();
+
+        if ($business instanceof Business && ! ($user?->canViewAnalyticsFor($business) ?? false)) {
+            abort(403, 'You do not have permission to view outcomes analytics.');
+        }
+
         $profile = IndustryDashboardProfile::forIndustry($business?->industry);
 
         $since = now()->subDays(max(1, $this->days));
@@ -32,11 +36,6 @@ class OutcomesAnalytics extends Component
             'conversations_human' => 0,
             'conversations_resolved' => 0,
             'ai_containment_rate' => 0,
-            'appointments_total' => 0,
-            'appointments_whatsapp' => 0,
-            'appointments_confirmed' => 0,
-            'appointments_pending' => 0,
-            'appointments_cancelled' => 0,
             'task_runs_total' => 0,
             'task_runs_completed' => 0,
             'task_runs_escalated' => 0,
@@ -51,7 +50,6 @@ class OutcomesAnalytics extends Component
             $humanConvs = (clone $convQuery)->where('handling_mode', ConversationHandlingMode::Human->value)->count();
             $resolvedConvs = (clone $convQuery)->where('status', ConversationStatus::Resolved->value)->count();
 
-            $aptQuery = $business->appointments()->where('created_at', '>=', $since);
             $runsQuery = $business->installedAgents()->withCount([
                 'taskRuns as recent_runs_count' => fn ($q) => $q->where('created_at', '>=', $since),
                 'taskRuns as completed_runs_count' => fn ($q) => $q
@@ -60,7 +58,6 @@ class OutcomesAnalytics extends Component
                 'taskRuns as escalated_runs_count' => fn ($q) => $q
                     ->where('created_at', '>=', $since)
                     ->where('status', TaskRunStatus::Escalated->value),
-                'appointments as recent_appointments_count' => fn ($q) => $q->where('created_at', '>=', $since),
             ])->with('template');
 
             $agents = $runsQuery->get();
@@ -75,11 +72,6 @@ class OutcomesAnalytics extends Component
                 'conversations_human' => $humanConvs,
                 'conversations_resolved' => $resolvedConvs,
                 'ai_containment_rate' => $totalConvs > 0 ? (int) round(($aiConvs / $totalConvs) * 100) : 0,
-                'appointments_total' => (clone $aptQuery)->count(),
-                'appointments_whatsapp' => (clone $aptQuery)->bookedViaWhatsApp()->count(),
-                'appointments_confirmed' => (clone $aptQuery)->where('status', AppointmentStatus::Confirmed->value)->count(),
-                'appointments_pending' => (clone $aptQuery)->where('status', AppointmentStatus::PendingApproval->value)->count(),
-                'appointments_cancelled' => (clone $aptQuery)->where('status', AppointmentStatus::Cancelled->value)->count(),
                 'task_runs_total' => $totalRuns,
                 'task_runs_completed' => $completedRuns,
                 'task_runs_escalated' => $escalatedRuns,

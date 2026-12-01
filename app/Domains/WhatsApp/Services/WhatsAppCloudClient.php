@@ -353,6 +353,28 @@ class WhatsAppCloudClient
     }
 
     /**
+     * Fetch message templates registered on the account's WhatsApp Business Account.
+     *
+     * @return array<int, array<string, mixed>>
+     *
+     * @throws RequestException
+     */
+    public function listMessageTemplates(WhatsAppAccount $account, int $limit = 100): array
+    {
+        $rows = $this->client((string) $account->access_token)
+            ->get($this->endpoint("{$account->waba_id}/message_templates"), [
+                'fields' => 'id,name,language,status,category,rejected_reason,components',
+                'limit' => $limit,
+            ])
+            ->throw()
+            ->json('data');
+
+        return is_array($rows)
+            ? array_values(array_filter($rows, 'is_array'))
+            : [];
+    }
+
+    /**
      * Build the BODY component, adding the sample values Meta requires when the text has placeholders.
      *
      * @param  array<int, string>  $bodyExamples

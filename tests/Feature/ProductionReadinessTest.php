@@ -40,16 +40,17 @@ class ProductionReadinessTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_marketplace_seeds_six_industries_with_two_installable_and_orchestrator_handles_llm_failures_gracefully(): void
+    public function test_marketplace_seeds_only_healthcare_and_real_estate_and_orchestrator_handles_llm_failures_gracefully(): void
     {
         $this->seed(AgentTemplateSeeder::class);
 
+        $this->assertSame(2, AgentTemplate::query()->count());
         $this->assertDatabaseHas('agent_templates', ['industry' => 'Healthcare & Clinics', 'is_active' => true]);
         $this->assertDatabaseHas('agent_templates', ['industry' => 'Real Estate', 'is_active' => true]);
-        $this->assertDatabaseHas('agent_templates', ['industry' => 'E-commerce & D2C', 'is_active' => false]);
-        $this->assertDatabaseHas('agent_templates', ['industry' => 'Education & Coaching', 'is_active' => false]);
-        $this->assertDatabaseHas('agent_templates', ['industry' => 'Hospitality & Travel', 'is_active' => false]);
-        $this->assertDatabaseHas('agent_templates', ['industry' => 'Salons, Gyms & Local Services', 'is_active' => false]);
+        $this->assertDatabaseMissing('agent_templates', ['slug' => 'ecommerce-order-support-agent']);
+        $this->assertDatabaseMissing('agent_templates', ['slug' => 'education-admissions-agent']);
+        $this->assertDatabaseMissing('agent_templates', ['slug' => 'hospitality-concierge-agent']);
+        $this->assertDatabaseMissing('agent_templates', ['slug' => 'local-service-booking-agent']);
 
         // Simulate live LLM returning HTTP 500 -> graceful handover fallback instead of crashing
         config([
@@ -63,17 +64,17 @@ class ProductionReadinessTest extends TestCase
         ]);
 
         $business = Business::factory()->create([
-            'name' => 'Luxe Threads Store',
-            'industry' => 'E-commerce & D2C',
+            'name' => 'Horizon Realty Group',
+            'industry' => 'Real Estate',
         ]);
-        $template = AgentTemplate::query()->where('slug', 'ecommerce-order-support-agent')->firstOrFail();
+        $template = AgentTemplate::query()->where('slug', 'property-lead-agent')->firstOrFail();
         $agent = InstalledAgent::factory()->create([
             'business_id' => $business->id,
             'agent_template_id' => $template->id,
             'status' => InstalledAgentStatus::Active,
         ]);
 
-        $turn = app(AgentOrchestrator::class)->handleTurn($agent, 'sess-ecom-1', 'Do you have severe pain discounts?');
+        $turn = app(AgentOrchestrator::class)->handleTurn($agent, 'sess-realty-1', 'Do you have severe pain discounts?');
 
         $this->assertTrue($turn->escalated);
         $this->assertSame(TaskRunStatus::Escalated, $turn->taskStatus);
@@ -254,6 +255,6 @@ class ProductionReadinessTest extends TestCase
         Livewire::test(OutcomesAnalytics::class)
             ->assertSee('Outcomes Analytics')
             ->assertSee('100%')
-            ->assertSee('1 confirmed');
+            ->assertSee('1 handled by AI');
     }
 }

@@ -8,6 +8,7 @@ use App\Domains\Marketplace\Models\AgentTemplate;
 use App\Domains\Marketplace\Models\InstalledAgent;
 use App\Domains\WhatsApp\Enums\WhatsAppAccountStatus;
 use App\Models\Business;
+use App\Services\WorkspaceNotificationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ class AgentDetail extends Component
     /**
      * Install the agent into the active business workspace and start guided onboarding.
      */
-    public function installAgent(KnowledgeAuditService $audit): void
+    public function installAgent(KnowledgeAuditService $audit, WorkspaceNotificationService $notifications): void
     {
         $user = Auth::user();
         $business = $user?->currentBusiness();
@@ -72,6 +73,14 @@ class AgentDetail extends Component
         });
 
         $audit->auditBusiness($business);
+
+        $notifications->notifyPlatformAdmins(
+            category: 'platform_product_installed',
+            title: "Product installed: {$installed->name}",
+            body: "{$business->name} installed {$this->template->name}.",
+            url: route('admin.products'),
+            business: $business,
+        );
 
         $this->redirectRoute('agents.onboarding', ['installedAgent' => $installed->getKey()], navigate: true);
     }

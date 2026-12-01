@@ -5,16 +5,19 @@ namespace Tests\Feature;
 use App\Domains\Inbox\Enums\ConversationHandlingMode;
 use App\Domains\Inbox\Enums\ConversationStatus;
 use App\Domains\Inbox\Enums\MessageTemplateCategory;
+use App\Domains\Inbox\Enums\MetaTemplateStatus;
 use App\Domains\Inbox\Models\Contact;
 use App\Domains\Inbox\Models\Conversation;
 use App\Domains\Inbox\Models\MessageTemplate;
-use App\Domains\Integrations\Services\WebsiteIntegrationService;
+use App\Domains\WhatsApp\Models\WhatsAppAccount;
 use App\Enums\BusinessRole;
 use App\Livewire\Inbox\TeamInbox;
 use App\Livewire\Templates\MessageTemplatesManager;
 use App\Models\Business;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -22,8 +25,16 @@ class MessageTemplatesTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_message_templates_library_auto_seeds_industry_prebuilt_templates_and_supports_customization(): void
+    public function test_templates_page_shows_only_meta_templates_and_lets_clients_create_and_request_verification(): void
     {
+        Http::fake([
+            'https://graph.facebook.com/*/9988776655/message_templates' => Http::response([
+                'id' => 'meta_custom_1',
+                'status' => 'PENDING',
+                'category' => 'UTILITY',
+            ]),
+        ]);
+
         $owner = User::factory()->create();
         $business = Business::factory()->create([
             'name' => 'CarePlus Clinic',
@@ -31,71 +42,105 @@ class MessageTemplatesTest extends TestCase
         ]);
         $business->users()->attach($owner->id, ['role' => BusinessRole::Owner->value]);
 
+        WhatsAppAccount::factory()->create([
+            'business_id' => $business->id,
+            'waba_id' => '9988776655',
+        ]);
+
         $this->actingAs($owner);
 
         $this->get(route('templates.index'))
             ->assertOk()
             ->assertSee('Message Templates')
-            ->assertSee('Appointment Confirmed')
             ->assertSee('appointment_reminder')
-            ->assertSee('Patient Website Greeting');
+            ->assertSee('general_follow_up')
+            ->assertDontSee('Appointment Confirmed')
+            ->assertDontSee('Patient Website Greeting');
 
-        $starter = MessageTemplate::query()
-            ->where('business_id', $business->id)
-            ->where('name', 'Appointment Confirmed')
-            ->firstOrFail();
-
-        $this->assertTrue($starter->is_prebuilt);
-
-        // Customize a prebuilt template and create a brand-new custom template
         Livewire::test(MessageTemplatesManager::class)
-            ->call('startEdit', $starter->id)
-            ->set('body', 'Confirmed! Please arrive 15 mins early with your ID.')
-            ->call('saveTemplate')
-            ->assertHasNoErrors()
             ->call('startCreate')
-            ->set('name', 'Lab Reports Ready')
-            ->set('category', MessageTemplateCategory::QuickReply->value)
+            ->set('name', 'lab_reports_ready')
+            ->set('metaCategory', 'UTILITY')
             ->set('language', 'en_US')
-            ->set('body', 'Your diagnostic lab reports are ready at reception.')
-            ->call('saveTemplate')
-            ->assertHasNoErrors();
+            ->set('body', 'Hi {{1}}, your lab reports are ready at reception.')
+            ->call('saveAndSubmitToMeta')
+            ->assertHasNoErrors()
+            ->assertSee('sent to Meta for verification');
 
-        $this->assertSame('Confirmed! Please arrive 15 mins early with your ID.', $starter->fresh()->body);
-        $this->assertDatabaseHas('message_templates', [
-            'business_id' => $business->id,
-            'name' => 'Lab Reports Ready',
-            'is_prebuilt' => false,
-        ]);
-
-        // Apply a Widget Greeting template directly to Website Widget settings
-        $greeting = MessageTemplate::query()
+        $created = MessageTemplate::query()
             ->where('business_id', $business->id)
-            ->where('category', MessageTemplateCategory::WidgetGreeting->value)
+            ->where('name', 'lab_reports_ready')
             ->firstOrFail();
 
-        Livewire::test(MessageTemplatesManager::class)
-            ->call('applyWidgetGreeting', $greeting->id);
+        $this->assertSame(MessageTemplateCategory::WhatsAppTemplate, $created->category);
+        $this->assertSame('UTILITY', $created->meta_category);
+        $this->assertSame(MetaTemplateStatus::Pending, $created->meta_status);
+        $this->assertSame('meta_custom_1', $created->meta_template_id);
+        $this->assertFalse($created->is_prebuilt);
 
-        $integration = $business->businessIntegrations()
-            ->where('provider', WebsiteIntegrationService::PROVIDER_WEBSITE_API)
-            ->firstOrFail();
-
-        $this->assertSame($greeting->body, data_get($integration->settings, 'widget_greeting'));
+        Http::assertSent(function (Request $request): bool {
+            return $request->method() === 'POST'
+                && str_ends_with($request->url(), '/9988776655/message_templates')
+                && $request['name'] === 'lab_reports_ready'
+                && $request['components'][0]['example']['body_text'] === [['Alex']];
+        });
     }
 
-    public function test_admins_can_import_other_industry_starter_packs_and_use_templates_in_team_inbox(): void
+    public function test_clients_can_sync_meta_verified_templates_and_filter_by_status(): void
+    {
+        Http::fake([
+            'https://graph.facebook.com/*/9988776655/message_templates*' => Http::response([
+                'data' => [
+                    [
+                        'id' => 'meta_verified_1',
+                        'name' => 'visit_confirmed',
+                        'language' => 'en_US',
+                        'status' => 'APPROVED',
+                        'category' => 'UTILITY',
+                        'components' => [
+                            ['type' => 'BODY', 'text' => 'Hi {{1}}, your clinic visit is confirmed.'],
+                        ],
+                    ],
+                ],
+            ]),
+        ]);
+
+        $owner = User::factory()->create();
+        $business = Business::factory()->create(['industry' => 'Healthcare & Clinics']);
+        $business->users()->attach($owner->id, ['role' => BusinessRole::Owner->value]);
+        WhatsAppAccount::factory()->create([
+            'business_id' => $business->id,
+            'waba_id' => '9988776655',
+        ]);
+
+        $this->actingAs($owner);
+
+        Livewire::test(MessageTemplatesManager::class)
+            ->call('syncFromMeta')
+            ->assertSee('Synced 1 Meta template(s)')
+            ->assertSee('visit_confirmed')
+            ->set('statusFilter', 'approved')
+            ->assertSee('visit_confirmed')
+            ->assertDontSee('appointment_reminder');
+
+        $synced = MessageTemplate::query()
+            ->where('business_id', $business->id)
+            ->where('name', 'visit_confirmed')
+            ->firstOrFail();
+
+        $this->assertSame(MetaTemplateStatus::Approved, $synced->meta_status);
+        $this->assertSame('Hi {{1}}, your clinic visit is confirmed.', $synced->body);
+    }
+
+    public function test_team_inbox_can_still_use_24h_meta_templates(): void
     {
         $owner = User::factory()->create();
-        $business = Business::factory()->create([
-            'name' => 'Apex Multi Services',
-            'industry' => 'Real Estate',
-        ]);
+        $business = Business::factory()->create(['industry' => 'Real Estate']);
         $business->users()->attach($owner->id, ['role' => BusinessRole::Owner->value]);
 
         $contact = Contact::factory()->create([
             'business_id' => $business->id,
-            'last_inbound_at' => now()->subMinutes(10),
+            'last_inbound_at' => now()->subHours(30),
         ]);
         $conversation = Conversation::factory()->create([
             'business_id' => $business->id,
@@ -104,23 +149,18 @@ class MessageTemplatesTest extends TestCase
             'status' => ConversationStatus::Open,
         ]);
 
+        $template = MessageTemplate::factory()->whatsAppTemplate()->create([
+            'business_id' => $business->id,
+            'name' => 'site_visit_reminder',
+            'meta_status' => MetaTemplateStatus::Approved,
+        ]);
+
         $this->actingAs($owner);
-
-        // Load starter templates and import an extra industry pack
-        Livewire::test(MessageTemplatesManager::class)
-            ->set('importIndustry', 'E-commerce & D2C')
-            ->call('importStarterPack')
-            ->assertSee('Imported 4 starter template(s) for E-commerce & D2C.');
-
-        $quickReply = MessageTemplate::query()
-            ->where('business_id', $business->id)
-            ->where('name', 'Site Visit Confirmed')
-            ->firstOrFail();
 
         Livewire::test(TeamInbox::class)
             ->call('selectConversation', $conversation->id)
-            ->call('applyQuickReplyTemplate', $quickReply->id)
-            ->assertSet('replyBody', $quickReply->body);
+            ->call('selectWhatsAppTemplate', $template->id)
+            ->assertSet('templateName', 'site_visit_reminder');
     }
 
     public function test_viewer_cannot_modify_message_templates(): void

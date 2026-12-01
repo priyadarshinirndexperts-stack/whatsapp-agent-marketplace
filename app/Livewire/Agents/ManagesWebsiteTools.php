@@ -25,8 +25,6 @@ trait ManagesWebsiteTools
 
     public string $mcpToken = '';
 
-    public bool $writeBookingsToCalendar = false;
-
     /** @var array<int, array{enabled: bool, kind: string, date_argument: string, time_argument: string, duration_minutes: int|string}> */
     public array $toolSettings = [];
 
@@ -115,8 +113,6 @@ trait ManagesWebsiteTools
             'toolSettings.*.duration_minutes' => ['required', 'integer', 'between:5,1440'],
         ]);
 
-        $needsDate = [];
-
         foreach ($connection->tools as $tool) {
             $settings = $this->toolSettings[$tool->getKey()] ?? null;
 
@@ -127,10 +123,6 @@ trait ManagesWebsiteTools
             $arguments = $tool->argumentNames();
             $dateArgument = in_array($settings['date_argument'], $arguments, true) ? $settings['date_argument'] : null;
 
-            if ($settings['enabled'] && $settings['kind'] === ToolKind::Booking->value && $dateArgument === null) {
-                $needsDate[] = $tool->name;
-            }
-
             $tool->update([
                 'is_enabled' => (bool) $settings['enabled'],
                 'kind' => ToolKind::from($settings['kind']),
@@ -140,13 +132,7 @@ trait ManagesWebsiteTools
             ]);
         }
 
-        $connection->update(['write_bookings_to_calendar' => $this->writeBookingsToCalendar]);
-
         $this->statusMessage = 'Tool permissions saved.';
-
-        if ($needsDate !== []) {
-            $this->errorMessage = 'Choose the date input for: '.implode(', ', $needsDate).'. Until then, bookings with a connected calendar go to your team.';
-        }
     }
 
     public function disconnectMcp(): void
@@ -157,7 +143,6 @@ trait ManagesWebsiteTools
         $this->mcpUrl = '';
         $this->mcpToken = '';
         $this->toolSettings = [];
-        $this->writeBookingsToCalendar = false;
         $this->statusMessage = 'Website tools disconnected. Your agent can no longer use them.';
     }
 
@@ -169,7 +154,6 @@ trait ManagesWebsiteTools
         $connection = $agent->mcpConnection;
 
         $this->mcpUrl = (string) $connection?->url;
-        $this->writeBookingsToCalendar = (bool) $connection?->write_bookings_to_calendar;
         $this->loadToolSettings($connection);
     }
 

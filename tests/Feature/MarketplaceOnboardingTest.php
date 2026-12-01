@@ -118,7 +118,9 @@ class MarketplaceOnboardingTest extends TestCase
             ->call('activateAgent')
             ->assertSee('Service / Pricing');
 
-        // Add required approved Service and Policy knowledge directly in onboarding
+        // Add the template's required approved knowledge directly in onboarding
+        $this->assertSame(['service', 'policy', 'faq'], $template->required_knowledge);
+
         Livewire::test(OnboardingWizard::class, ['installedAgent' => $installed])
             ->set('quickType', 'service')
             ->set('quickTitle', 'General Consultation')
@@ -127,6 +129,12 @@ class MarketplaceOnboardingTest extends TestCase
             ->set('quickType', 'policy')
             ->set('quickTitle', 'Clinic Booking Hours')
             ->set('quickContent', 'Open Monday to Saturday 9:00 AM to 6:00 PM. Arrive 10 minutes early.')
+            ->call('addQuickKnowledge')
+            ->call('activateAgent')
+            ->assertSee('FAQ')
+            ->set('quickType', 'faq')
+            ->set('quickTitle', 'Do I need to fast before a checkup?')
+            ->set('quickContent', 'No fasting is needed for a general checkup unless your doctor asks for blood tests.')
             ->call('addQuickKnowledge')
             ->set('agentName', 'Demo Clinic Front-Desk Assistant')
             ->set('tone', 'warm_empathetic')
@@ -170,7 +178,7 @@ class MarketplaceOnboardingTest extends TestCase
             'status' => InstalledAgentStatus::Active,
         ]);
 
-        foreach ([KnowledgeSourceType::Service, KnowledgeSourceType::Policy] as $type) {
+        foreach ([KnowledgeSourceType::Service, KnowledgeSourceType::Policy, KnowledgeSourceType::Faq] as $type) {
             $source = KnowledgeSource::factory()->create([
                 'business_id' => $business->id,
                 'type' => $type,

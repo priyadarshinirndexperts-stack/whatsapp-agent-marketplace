@@ -2,8 +2,11 @@
 
 namespace Tests\Feature;
 
-use App\Domains\AgentRuntime\Services\AgentOrchestrator;
-use App\Domains\Integrations\Models\Appointment;
+use App\Domains\AgentRuntime\Services\McpToolRunner;
+use App\Domains\Integrations\Enums\IntegrationStatus;
+use App\Domains\Integrations\Enums\ToolKind;
+use App\Domains\Integrations\Models\AgentTool;
+use App\Domains\Integrations\Models\McpConnection;
 use App\Domains\Marketplace\Enums\InstalledAgentStatus;
 use App\Domains\Marketplace\Models\AgentTemplate;
 use App\Domains\Marketplace\Models\InstalledAgent;
@@ -14,7 +17,6 @@ use App\Models\Business;
 use App\Providers\AppServiceProvider;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\Request;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
@@ -104,34 +106,8 @@ class MediumSecurityHardeningTest extends TestCase
         $this->assertModelExists($recentEvent);
     }
 
-    public function test_ai_bookings_use_the_customers_own_whatsapp_number(): void
+    public function test_ai_mcp_bookings_use_the_customers_own_whatsapp_number(): void
     {
-        config([
-            'ai.driver' => 'openai',
-            'ai.openai.api_key' => 'test-key',
-            'ai.openai.base_url' => 'https://llm.example/v1',
-        ]);
-
-        $tomorrow = now()->addDay()->toDateString();
-
-        Http::fake([
-            'https://llm.example/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => json_encode([
-                'reply_text' => 'Booking that for you now.',
-                'intent' => 'booking',
-                'tool_call' => [
-                    'name' => 'create_booking',
-                    'arguments' => [
-                        'patient_name' => 'Ravi Kumar',
-                        'patient_phone' => '+1 999 888 7777',
-                        'service_name' => 'Dental Checkup',
-                        'scheduled_date' => $tomorrow,
-                        'scheduled_time' => '10:00',
-                    ],
-                ],
-                'should_escalate' => false,
-            ])]]]]),
-        ]);
-
         $business = Business::factory()->create(['industry' => 'Real Estate']);
         $agent = InstalledAgent::factory()->create([
             'business_id' => $business->id,
@@ -139,17 +115,37 @@ class MediumSecurityHardeningTest extends TestCase
             'status' => InstalledAgentStatus::Active,
         ]);
 
-        app(AgentOrchestrator::class)->handleTurn(
-            agent: $agent,
-            sessionId: 'conv:1',
-            userMessage: 'Book a Dental Checkup tomorrow at 10:00 for Ravi Kumar, his number is +1 999 888 7777',
-            contactPhone: '+15551234567',
-        );
+        $connection = McpConnection::query()->create([
+            'installed_agent_id' => $agent->id,
+            'url' => 'https://example.test/mcp',
+            'status' => IntegrationStatus::Connected,
+        ]);
 
-        $appointment = Appointment::query()->sole();
-        $this->assertSame('+15551234567', $appointment->patient_phone);
-        $this->assertStringContainsString('+1 999 888 7777', (string) $appointment->notes);
+        $tool = AgentTool::query()->create([
+            'mcp_connection_id' => $connection->id,
+            'name' => 'book_visit',
+            'description' => 'Book a site visit',
+            'input_schema' => [
+                'type' => 'object',
+                'properties' => [
+                    'patient_name' => ['type' => 'string'],
+                    'patient_phone' => ['type' => 'string'],
+                    'service_name' => ['type' => 'string'],
+                ],
+                'required' => ['patient_name', 'patient_phone'],
+            ],
+            'schema_hash' => 'hash-book-visit',
+            'kind' => ToolKind::Booking,
+            'is_enabled' => true,
+        ]);
 
-        Http::assertSent(fn (Request $request): bool => str_contains($request->url(), 'llm.example'));
+        $prepared = app(McpToolRunner::class)->prepareArguments($tool, [
+            'patient_name' => 'Ravi Kumar',
+            'patient_phone' => '+1 999 888 7777',
+            'service_name' => 'Green Meadows',
+        ], '+15551234567');
+
+        $this->assertSame('+15551234567', $prepared['arguments']['patient_phone']);
+        $this->assertSame([], $prepared['missing']);
     }
 }

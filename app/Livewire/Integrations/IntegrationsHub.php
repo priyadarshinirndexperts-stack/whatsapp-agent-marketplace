@@ -218,23 +218,14 @@ class IntegrationsHub extends Component
             ->latest('id')
             ->first();
 
-        $appointments = $business?->appointments()
-            ->with('installedAgent')
-            ->latest('id')
-            ->limit(20)
-            ->get() ?? collect();
-
         $canManage = $business instanceof Business && ($user?->canManageAgentsFor($business) ?? false);
-        $canOperateInbox = $business instanceof Business && ($user?->canOperateInboxFor($business) ?? false);
 
         return view('livewire.integrations.integrations-hub', [
             'business' => $business,
             'crmIntegration' => $crmIntegration,
             'websiteIntegration' => $websiteIntegration,
             'connectedAccount' => $connectedAccount,
-            'appointments' => $appointments,
             'canManage' => $canManage,
-            'canOperateInbox' => $canOperateInbox,
         ]);
     }
 

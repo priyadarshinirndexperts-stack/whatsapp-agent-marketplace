@@ -12,15 +12,11 @@ use App\Domains\Integrations\Services\McpToolSync;
 use App\Domains\Marketplace\Enums\InstalledAgentStatus;
 use App\Domains\Marketplace\Models\InstalledAgent;
 use App\Enums\BusinessRole;
-use App\Livewire\Analytics\OutcomesAnalytics;
-use App\Livewire\Appointments\AppointmentsManager;
-use App\Livewire\Dashboard;
 use App\Models\Business;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Livewire\Livewire;
 use Tests\TestCase;
 
 class WebsiteBookingSyncTest extends TestCase
@@ -145,35 +141,6 @@ class WebsiteBookingSyncTest extends TestCase
         $this->assertSame('14:00', $appointment->scheduled_time);
         $this->assertSame(AppointmentStatus::Confirmed, $appointment->status);
         $this->assertSame('website_mcp', $appointment->source);
-
-        $this->actingAs($owner);
-
-        // Add a non-WhatsApp appointment to verify WhatsApp count tracks only WhatsApp bookings.
-        Appointment::query()->create([
-            'business_id' => $business->id,
-            'reference_code' => 'WALK-101',
-            'patient_name' => 'Walk-in Patient',
-            'patient_phone' => '+919999900000',
-            'service_name' => 'General Checkup',
-            'scheduled_date' => '2026-12-03',
-            'scheduled_time' => '10:00',
-            'status' => AppointmentStatus::Confirmed,
-            'source' => 'walk_in',
-        ]);
-
-        Livewire::test(AppointmentsManager::class)
-            ->assertSee("John D'Souza")
-            ->assertSee('Walk-in Patient')
-            ->assertSee('Booked via WhatsApp (1)')
-            ->set('statusFilter', 'whatsapp')
-            ->assertSee("John D'Souza")
-            ->assertDontSee('Walk-in Patient');
-
-        Livewire::test(Dashboard::class)
-            ->assertSee('1 booked via WhatsApp');
-
-        Livewire::test(OutcomesAnalytics::class)
-            ->assertSee('1 booked via WhatsApp');
 
         // 3. Updating status to cancelled on the website updates the local Appointment too.
         $this->modelReplies[] = ['content' => 'I can cancel that appointment.', 'tool_calls' => [[

@@ -68,6 +68,12 @@ class Login extends Component
             session(['current_business_id' => $business->getKey()]);
         }
 
+        if ((bool) $user?->must_change_password) {
+            $this->redirectRoute('profile.index', navigate: true);
+
+            return;
+        }
+
         $this->redirectRoute('dashboard', navigate: true);
     }
 

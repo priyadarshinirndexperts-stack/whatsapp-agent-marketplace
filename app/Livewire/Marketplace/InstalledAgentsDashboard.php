@@ -41,10 +41,18 @@ class InstalledAgentsDashboard extends Component
         }
 
         if (
-            !$agent->whatsappAccount instanceof WhatsAppAccount
+            ! $agent->whatsappAccount instanceof WhatsAppAccount
             || $agent->whatsappAccount->status !== WhatsAppAccountStatus::Connected
         ) {
             $this->errorMessage = "{$agent->name} needs a connected WhatsApp channel before activation.";
+
+            return;
+        }
+
+        $other = $agent->otherActiveAgentOnSameNumber();
+
+        if ($other !== null) {
+            $this->errorMessage = "{$other->name} is already active on this WhatsApp number. Pause it first, because only one agent can answer a number.";
 
             return;
         }
@@ -53,11 +61,11 @@ class InstalledAgentsDashboard extends Component
 
         if ($missing !== []) {
             $labels = array_map(
-                fn(string $type): string => KnowledgeSourceType::tryFrom($type)?->label() ?? ucfirst($type),
+                fn (string $type): string => KnowledgeSourceType::tryFrom($type)?->label() ?? ucfirst($type),
                 $missing
             );
 
-            $this->errorMessage = "{$agent->name} is missing approved knowledge for: " . implode(', ', $labels) . '.';
+            $this->errorMessage = "{$agent->name} is missing approved knowledge for: ".implode(', ', $labels).'.';
 
             return;
         }
@@ -113,7 +121,7 @@ class InstalledAgentsDashboard extends Component
             ->with(['template', 'whatsappAccount'])
             ->withCount([
                 'knowledgeSources',
-                'knowledgeAlerts as open_alerts_count' => fn($query) => $query->whereNull('resolved_at'),
+                'knowledgeAlerts as open_alerts_count' => fn ($query) => $query->whereNull('resolved_at'),
             ])
             ->latest('id')
             ->get() ?? collect();
@@ -134,7 +142,7 @@ class InstalledAgentsDashboard extends Component
         $user = Auth::user();
         $business = $user?->currentBusiness();
 
-        if (!$business instanceof Business || !$user?->canManageAgentsFor($business)) {
+        if (! $business instanceof Business || ! $user?->canManageAgentsFor($business)) {
             abort(403, 'You do not have permission to manage installed agents.');
         }
 

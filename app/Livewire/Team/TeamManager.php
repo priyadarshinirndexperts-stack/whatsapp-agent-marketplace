@@ -5,10 +5,13 @@ namespace App\Livewire\Team;
 use App\Enums\BusinessRole;
 use App\Models\Business;
 use App\Models\User;
+use App\Services\RoleAccessService;
+use App\Services\WorkspaceNotificationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password as PasswordRule;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
@@ -21,6 +24,8 @@ class TeamManager extends Component
 
     public string $inviteRole = BusinessRole::Operator->value;
 
+    public string $invitePassword = '';
+
     public ?string $temporaryPassword = null;
 
     public ?string $invitedEmail = null;
@@ -30,9 +35,23 @@ class TeamManager extends Component
     public ?string $errorMessage = null;
 
     /**
+     * @var array<string, array<string, bool>>
+     */
+    public array $roleMatrix = [];
+
+    /**
+     * Initialize role access matrix for the active workspace.
+     */
+    public function mount(RoleAccessService $roleAccess): void
+    {
+        [$business] = $this->requireAuthorizedBusiness();
+        $this->roleMatrix = $roleAccess->effectiveMatrixForBusiness($business);
+    }
+
+    /**
      * Add an existing user or create a new staff account inside the active business workspace.
      */
-    public function inviteMember(): void
+    public function inviteMember(WorkspaceNotificationService $notifications): void
     {
         $this->resetFeedback();
         [$business, $actor, $actorRole] = $this->requireAuthorizedBusiness();
@@ -43,6 +62,7 @@ class TeamManager extends Component
             'inviteName' => ['required', 'string', 'max:120'],
             'inviteEmail' => ['required', 'email', 'max:255'],
             'inviteRole' => ['required', 'string', 'in:'.implode(',', $allowedRoles)],
+            'invitePassword' => ['nullable', 'string', PasswordRule::defaults()],
         ]);
 
         $email = Str::lower(trim($validated['inviteEmail']));
@@ -60,12 +80,15 @@ class TeamManager extends Component
             if ($existingUser instanceof User) {
                 $member = $existingUser;
             } else {
-                $generatedPassword = Str::password(14);
+                $customPassword = (string) ($validated['invitePassword'] ?? '');
+                $generatedPassword = trim($customPassword) !== '' ? $customPassword : Str::password(14);
                 $member = User::query()->create([
                     'name' => trim($validated['inviteName']),
                     'email' => $email,
                     'password' => $generatedPassword,
                 ]);
+                $member->must_change_password = true;
+                $member->save();
             }
 
             $business->users()->attach($member->getKey(), [
@@ -78,10 +101,21 @@ class TeamManager extends Component
         $this->inviteName = '';
         $this->inviteEmail = '';
         $this->inviteRole = BusinessRole::Operator->value;
+        $this->invitePassword = '';
 
         $this->statusMessage = $generatedPassword !== null
             ? "Staff member {$email} created and added to {$business->name}."
             : "{$email} added to {$business->name}.";
+
+        if ($generatedPassword !== null) {
+            $notifications->notifyPlatformAdmins(
+                category: 'platform_user_created',
+                title: "New user created: {$email}",
+                body: "{$email} was added to {$business->name} as {$validated['inviteRole']}.",
+                url: route('admin.users'),
+                business: $business,
+            );
+        }
     }
 
     /**
@@ -160,7 +194,45 @@ class TeamManager extends Component
         $this->statusMessage = "{$member->name} removed from {$business->name}.";
     }
 
-    public function render(): View
+    /**
+     * Save customized role permissions for this workspace (Owner only).
+     */
+    public function saveRoleAccess(RoleAccessService $roleAccess): void
+    {
+        $this->resetFeedback();
+        [$business, $actor, $actorRole] = $this->requireAuthorizedBusiness();
+
+        if ($actorRole !== BusinessRole::Owner) {
+            $this->errorMessage = 'Only a workspace Owner can customize role permissions.';
+
+            return;
+        }
+
+        $roleAccess->saveBusinessMatrix($business, $this->roleMatrix);
+        $this->roleMatrix = $roleAccess->effectiveMatrixForBusiness($business->fresh());
+        $this->statusMessage = 'Workspace role access settings updated.';
+    }
+
+    /**
+     * Reset this workspace's role permissions back to default permissions (Owner only).
+     */
+    public function resetRoleAccess(RoleAccessService $roleAccess): void
+    {
+        $this->resetFeedback();
+        [$business, $actor, $actorRole] = $this->requireAuthorizedBusiness();
+
+        if ($actorRole !== BusinessRole::Owner) {
+            $this->errorMessage = 'Only a workspace Owner can reset role permissions.';
+
+            return;
+        }
+
+        $roleAccess->resetBusinessMatrix($business);
+        $this->roleMatrix = $roleAccess->effectiveMatrixForBusiness($business->fresh());
+        $this->statusMessage = 'Workspace role access reset to default permissions.';
+    }
+
+    public function render(RoleAccessService $roleAccess): View
     {
         [$business, $actor, $actorRole] = $this->requireAuthorizedBusiness();
 
@@ -174,6 +246,10 @@ class TeamManager extends Component
             'actorRole' => $actorRole,
             'assignableRoles' => $this->assignableRolesFor($actorRole),
             'members' => $members,
+            'permissionsCatalog' => $roleAccess->permissionsCatalog(),
+            'configurableRoles' => $roleAccess->configurableRoles(),
+            'canEditRoleAccess' => $actorRole === BusinessRole::Owner,
+            'hasCustomRoleAccess' => is_array($business->settings['role_permissions'] ?? null),
         ]);
     }
 
@@ -185,7 +261,7 @@ class TeamManager extends Component
         $user = Auth::user();
         $business = $user?->currentBusiness();
 
-        if (! $user instanceof User || ! $business instanceof Business || ! $user->canManageAgentsFor($business)) {
+        if (! $user instanceof User || ! $business instanceof Business || ! $user->canManageTeamFor($business)) {
             abort(403, 'You do not have permission to manage team members.');
         }
 

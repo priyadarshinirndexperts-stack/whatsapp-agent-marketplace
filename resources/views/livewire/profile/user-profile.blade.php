@@ -6,6 +6,15 @@
         </p>
     </div>
 
+    @if ($mustChangePassword ?? false)
+        <div class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <p class="font-semibold">Password update required</p>
+            <p class="mt-0.5 text-xs text-amber-800">
+                You signed in with a temporary password. Please set a new password below before accessing the rest of your workspace.
+            </p>
+        </div>
+    @endif
+
     @if ($statusMessage)
         <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             {{ $statusMessage }}

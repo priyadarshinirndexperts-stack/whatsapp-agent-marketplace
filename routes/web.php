@@ -1,18 +1,15 @@
 <?php
 
-use App\Domains\Integrations\Http\Controllers\GoogleCalendarController;
 use App\Domains\Integrations\Http\Controllers\WebsiteWidgetController;
 use App\Livewire\Admin\PlatformOverview;
 use App\Livewire\Agents\CustomAgentBuilder;
 use App\Livewire\Analytics\OutcomesAnalytics;
-use App\Livewire\Appointments\AppointmentsManager;
 use App\Livewire\Auth\ForgotPassword;
 use App\Livewire\Auth\Login;
 use App\Livewire\Auth\Register;
 use App\Livewire\Auth\ResetPassword;
 use App\Livewire\Dashboard;
 use App\Livewire\Inbox\TeamInbox;
-use App\Livewire\Integrations\CalendarIntegrations;
 use App\Livewire\Integrations\IntegrationsHub;
 use App\Livewire\KnowledgeHub\KnowledgeManager;
 use App\Livewire\Marketplace\AgentDetail;
@@ -49,17 +46,13 @@ Route::middleware('guest')->group(function (): void {
     Route::get('/reset-password/{token}', ResetPassword::class)->name('password.reset');
 });
 
-Route::middleware('auth')->group(function (): void {
+Route::middleware(['auth', 'password_changed'])->group(function (): void {
     Route::get('/dashboard', Dashboard::class)->name('dashboard');
     Route::get('/inbox', TeamInbox::class)->name('inbox.index');
-    Route::get('/appointments', AppointmentsManager::class)->name('appointments.index');
     Route::get('/analytics', OutcomesAnalytics::class)->name('analytics.index');
     Route::get('/whatsapp', AccountsManager::class)->name('whatsapp.accounts');
-    Route::get('/calendar-sync', CalendarIntegrations::class)->name('calendar.index');
     Route::get('/profile', UserProfile::class)->name('profile.index');
     Route::get('/settings', fn (): RedirectResponse => redirect()->route('profile.index'))->name('settings.index');
-    Route::get('/integrations/google-calendar/connect', [GoogleCalendarController::class, 'redirect'])->name('integrations.google.connect');
-    Route::get('/integrations/google-calendar/callback', [GoogleCalendarController::class, 'callback'])->name('integrations.google.callback');
 
     Route::post('/workspace/switch', function (Request $request): RedirectResponse {
         $businessId = (int) $request->input('business_id');
@@ -85,6 +78,9 @@ Route::middleware('auth')->group(function (): void {
 
     Route::middleware('super_admin')->prefix('admin')->group(function (): void {
         Route::get('/', PlatformOverview::class)->name('admin.overview');
+        Route::get('/products', PlatformOverview::class)->name('admin.products');
+        Route::get('/users', PlatformOverview::class)->name('admin.users');
+        Route::get('/whatsapp', PlatformOverview::class)->name('admin.whatsapp');
     });
 
     Route::post('/logout', function (Request $request): RedirectResponse {

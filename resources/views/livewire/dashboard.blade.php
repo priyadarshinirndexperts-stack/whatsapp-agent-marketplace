@@ -49,11 +49,11 @@
                     </a>
                 @else
                     <a
-                        href="{{ route('appointments.index') }}"
+                        href="{{ route('inbox.index') }}"
                         wire:navigate
                         class="inline-flex items-center justify-center rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-700"
                     >
-                        Open {{ $profile['outcome_metric_label'] }}
+                        Open Team Inbox
                     </a>
                 @endif
             </div>
@@ -62,10 +62,10 @@
         <!-- Industry & Role Metrics -->
         <div class="grid gap-4 sm:grid-cols-3">
             <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">{{ $profile['outcome_metric_label'] }}</p>
-                <p class="mt-2 text-3xl font-semibold text-slate-900">{{ $appointmentsCount }}</p>
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">WhatsApp Conversations</p>
+                <p class="mt-2 text-3xl font-semibold text-slate-900">{{ $conversationsCount }}</p>
                 <p class="mt-1 text-xs text-slate-600">
-                    {{ $whatsappAppointmentsCount }} booked via WhatsApp &middot; {{ $pendingAppointmentsCount }} {{ $profile['pending_metric_label'] }}
+                    {{ $aiConversationsCount }} AI handled &middot; {{ $handoverConversationsCount }} team handover
                 </p>
             </div>
 
@@ -112,24 +112,24 @@
                         </ul>
                     </div>
 
-                    <a href="{{ route('appointments.index') }}" wire:navigate class="text-xs font-medium text-emerald-700 hover:underline">
+                    <a href="{{ route('inbox.index') }}" wire:navigate class="text-xs font-medium text-emerald-700 hover:underline">
                         View all &rarr;
                     </a>
                 </div>
 
-                @if ($recentAppointments->isEmpty())
-                    <p class="mt-4 text-sm text-slate-500">No recent bookings or requests yet.</p>
+                @if ($recentConversations->isEmpty())
+                    <p class="mt-4 text-sm text-slate-500">No recent conversations yet.</p>
                 @else
                     <div class="mt-4 divide-y divide-slate-100">
-                        @foreach ($recentAppointments as $apt)
+                        @foreach ($recentConversations as $conv)
                             <div class="flex items-center justify-between py-3 text-sm">
                                 <div>
-                                    <span class="font-medium text-slate-900">{{ $apt->patient_name }}</span>
-                                    <span class="text-slate-500"> &middot; {{ $apt->service_name }}</span>
-                                    <p class="text-xs text-slate-500">{{ $apt->scheduled_date?->format('Y-m-d') }} at {{ $apt->scheduled_time }}</p>
+                                    <span class="font-medium text-slate-900">{{ $conv->contact?->name ?? $conv->contact?->phone ?? 'Contact' }}</span>
+                                    <span class="text-slate-500"> &middot; {{ $conv->contact?->phone }}</span>
+                                    <p class="text-xs text-slate-500">{{ $conv->last_message_at?->diffForHumans() ?? 'No activity yet' }}</p>
                                 </div>
                                 <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-800">
-                                    {{ $apt->status->label() }}
+                                    {{ $conv->handling_mode->label() }}
                                 </span>
                             </div>
                         @endforeach

@@ -429,11 +429,7 @@
                     </label>
                     <label class="flex items-center gap-2 text-sm text-slate-700">
                         <input type="checkbox" wire:model="collectBookingRequest" class="rounded border-slate-300 text-emerald-600">
-                        <span>{{ $isRealEstateAgent ? 'Site visit slot check & booking' : 'Appointment Slot Check & Booking' }}</span>
-                    </label>
-                    <label class="flex items-center gap-2 text-sm text-slate-700">
-                        <input type="checkbox" wire:model="requireStaffApproval" class="rounded border-slate-300 text-emerald-600">
-                        <span>Require staff approval before final booking confirmation</span>
+                        <span>Allow connected Website Tools (MCP) to handle bookings (if configured in Step 4)</span>
                     </label>
                     @if ($isRealEstateAgent)
                         <label class="flex items-center gap-2 text-sm text-slate-700">
@@ -463,7 +459,7 @@
                 <h2 class="text-base font-semibold text-slate-900">Step 4: Website Tool Permissions (optional)</h2>
                 <p class="mt-1 text-xs text-slate-600">
                     If your website or booking system has an MCP server, connect it and choose which of its tools this agent may use.
-                    Nothing is allowed until you tick it. Without it, the agent uses only its built-in skills.
+                    Nothing is allowed until you tick it. Without it, the agent operates as a simple FAQ, enquiry, and Team Inbox handover bot.
                 </p>
             </div>
 
@@ -531,7 +527,7 @@
                         <p class="text-sm font-medium text-slate-900">Website Tools (MCP)</p>
                         <p class="text-xs text-slate-600">
                             @if (! $connection)
-                                Not connected. The agent uses only its built-in skills.
+                                Not connected. The agent operates as a simple FAQ, enquiry, and handover bot.
                             @elseif ($allowedTools->isEmpty())
                                 Connected, but no tool is allowed yet.
                             @else

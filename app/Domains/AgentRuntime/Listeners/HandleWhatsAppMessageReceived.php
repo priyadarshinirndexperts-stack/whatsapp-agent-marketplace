@@ -32,6 +32,15 @@ use Throwable;
 
 class HandleWhatsAppMessageReceived implements ShouldQueue
 {
+    /**
+     * Longest one reply may take: several AI calls plus website tool calls. It overrides the worker's 60-second
+     * default and stays below the queue's retry_after, so a slow reply is never cut off or started twice.
+     */
+    public int $timeout = 300;
+
+    /** A reply is never retried: a second attempt could repeat a booking or send the customer two answers. */
+    public int $tries = 1;
+
     /** @var array<int, string> */
     private const OPT_OUT_PHRASES = [
         'stop',
@@ -111,18 +120,14 @@ class HandleWhatsAppMessageReceived implements ShouldQueue
         $contact->last_inbound_at = now();
         $contact->save();
 
-        $agent = InstalledAgent::query()
-            ->where('whatsapp_account_id', $account->getKey())
-            ->where('status', InstalledAgentStatus::Active->value)
-            ->latest('id')
-            ->first();
-
         $existingConversation = Conversation::query()
             ->where('business_id', $account->business_id)
             ->where('contact_id', $contact->getKey())
             ->where('status', '!=', ConversationStatus::Resolved->value)
             ->latest('id')
             ->first();
+
+        $agent = $this->answeringAgent($account, $existingConversation);
 
         $conversation = $existingConversation ?? Conversation::query()->create([
             'business_id' => $account->business_id,
@@ -145,7 +150,7 @@ class HandleWhatsAppMessageReceived implements ShouldQueue
         ]);
 
         $conversation->update([
-            'installed_agent_id' => $conversation->installed_agent_id ?? $agent?->getKey(),
+            'installed_agent_id' => $agent?->getKey() ?? $conversation->installed_agent_id,
             'last_message_at' => now(),
             'last_message_preview' => Str::limit($body, 140),
         ]);
@@ -605,9 +610,73 @@ class HandleWhatsAppMessageReceived implements ShouldQueue
     }
 
     /**
+     * The reply could not be finished (it crashed or ran out of time). Nothing is retried, so a person takes over
+     * instead of the customer waiting for an answer that will never come.
+     */
+    public function failed(WhatsAppMessageReceived $event, Throwable $exception): void
+    {
+        $account = $event->whatsappAccount;
+        $from = trim((string) ($event->message['from'] ?? ''));
+
+        Log::error('Agent reply to inbound WhatsApp message failed', [
+            'whatsapp_account_id' => $account?->getKey(),
+            'message_id' => $event->message['id'] ?? null,
+            'error' => $exception->getMessage(),
+        ]);
+
+        if (! $account instanceof WhatsAppAccount || $from === '') {
+            return;
+        }
+
+        $conversation = Conversation::query()
+            ->where('business_id', $account->business_id)
+            ->whereHas('contact', fn ($query) => $query->where('wa_id', $from))
+            ->where('status', '!=', ConversationStatus::Resolved->value)
+            ->latest('id')
+            ->first();
+
+        if ($conversation instanceof Conversation) {
+            $this->handOverToStaff(
+                $conversation,
+                'The agent could not finish its reply (it failed or took too long).',
+                'Agent reply failed',
+                'The agent could not answer the latest message. Please reply to the customer and check any booking it was working on.',
+            );
+        }
+    }
+
+    /**
+     * The agent that answers this number: the conversation's own agent while it is still active here, otherwise the
+     * number's active agent. A conversation is never silently taken over by an agent activated later.
+     */
+    private function answeringAgent(WhatsAppAccount $account, ?Conversation $conversation): ?InstalledAgent
+    {
+        $activeAgents = InstalledAgent::query()
+            ->where('whatsapp_account_id', $account->getKey())
+            ->where('status', InstalledAgentStatus::Active->value)
+            ->latest('id')
+            ->get();
+
+        return $activeAgents->firstWhere('id', $conversation?->installed_agent_id) ?? $activeAgents->first();
+    }
+
+    /**
      * Route non-text media attachments (audio, images, documents) to human staff review.
      */
     private function handoverMediaToStaff(Conversation $conversation, string $messageType): void
+    {
+        $this->handOverToStaff(
+            $conversation,
+            "Customer sent {$messageType} attachment requiring staff review.",
+            'Staff review needed',
+            "Customer sent a {$messageType} attachment in WhatsApp.",
+        );
+    }
+
+    /**
+     * Move an AI-handled conversation to the team, record why, and alert the inbox.
+     */
+    private function handOverToStaff(Conversation $conversation, string $reason, string $title, string $body): void
     {
         if ($conversation->handling_mode !== ConversationHandlingMode::Ai) {
             return;
@@ -625,7 +694,7 @@ class HandleWhatsAppMessageReceived implements ShouldQueue
             'triggered_by' => 'system',
             'from_mode' => $previousMode,
             'to_mode' => ConversationHandlingMode::Human->value,
-            'reason' => "Customer sent {$messageType} attachment requiring staff review.",
+            'reason' => $reason,
         ]);
 
         $conversation->loadMissing(['business', 'contact']);
@@ -638,8 +707,8 @@ class HandleWhatsAppMessageReceived implements ShouldQueue
             $this->notifications->notifyInboxOperators(
                 business: $conversation->business,
                 category: 'ai_handover',
-                title: "Staff review needed: {$customerLabel}",
-                body: "Customer sent a {$messageType} attachment in WhatsApp.",
+                title: "{$title}: {$customerLabel}",
+                body: $body,
                 url: route('inbox.index', ['conversation' => $conversation->getKey()]),
                 severity: 'urgent',
             );

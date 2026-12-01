@@ -68,6 +68,22 @@ class InstalledAgent extends Model
     }
 
     /**
+     * Another agent already active on this agent's WhatsApp number, if any. Only one agent may answer a number.
+     */
+    public function otherActiveAgentOnSameNumber(): ?self
+    {
+        if ($this->whatsapp_account_id === null) {
+            return null;
+        }
+
+        return self::query()
+            ->where('whatsapp_account_id', $this->whatsapp_account_id)
+            ->whereKeyNot($this->getKey())
+            ->where('status', InstalledAgentStatus::Active->value)
+            ->first();
+    }
+
+    /**
      * Whether the client built this agent themselves rather than installing a marketplace template.
      */
     public function isCustom(): bool

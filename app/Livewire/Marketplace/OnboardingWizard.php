@@ -4,7 +4,6 @@ namespace App\Livewire\Marketplace;
 
 use App\Domains\Inbox\Services\LeadQualificationService;
 use App\Domains\Integrations\Enums\ToolKind;
-use App\Domains\Integrations\Services\ExternalCalendarService;
 use App\Domains\Integrations\Services\WebsiteIntegrationService;
 use App\Domains\KnowledgeHub\Enums\KnowledgeSourceType;
 use App\Domains\KnowledgeHub\Enums\WebsiteImportStatus;
@@ -637,6 +636,14 @@ class OnboardingWizard extends Component
             return;
         }
 
+        $other = $this->installedAgent->otherActiveAgentOnSameNumber();
+
+        if ($other !== null) {
+            $this->errorMessage = "{$other->name} is already active on this WhatsApp number. Pause it first, because only one agent can answer a number.";
+
+            return;
+        }
+
         $missingKnowledge = $audit->missingRequiredTypesForAgent($this->installedAgent);
 
         if ($missingKnowledge !== []) {
@@ -661,7 +668,7 @@ class OnboardingWizard extends Component
         $this->redirectRoute('agents.index', navigate: true);
     }
 
-    public function render(KnowledgeAuditService $audit, WhatsAppCloudClient $client, WebsiteKnowledgeBuilder $builder, ExternalCalendarService $calendar): View
+    public function render(KnowledgeAuditService $audit, WhatsAppCloudClient $client, WebsiteKnowledgeBuilder $builder): View
     {
         $business = $this->requireAuthorizedBusiness();
         $websiteImport = $this->latestWebsiteImport($business);
@@ -690,7 +697,6 @@ class OnboardingWizard extends Component
             'websiteDrafts' => $builder->pendingDraftsForAgent($business, $this->installedAgent),
             'connection' => $this->installedAgent->mcpConnection,
             'toolKinds' => ToolKind::cases(),
-            'hasCalendar' => $calendar->hasConnectedCalendar($business),
         ]);
     }
 

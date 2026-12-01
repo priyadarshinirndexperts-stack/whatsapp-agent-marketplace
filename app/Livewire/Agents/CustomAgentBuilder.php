@@ -6,7 +6,6 @@ use App\Domains\AgentRuntime\Services\Llm\LlmManager;
 use App\Domains\AgentRuntime\Services\Llm\MockClinicLlmDriver;
 use App\Domains\Integrations\Enums\IntegrationStatus;
 use App\Domains\Integrations\Enums\ToolKind;
-use App\Domains\Integrations\Services\ExternalCalendarService;
 use App\Domains\Integrations\Services\WebsiteIntegrationService;
 use App\Domains\KnowledgeHub\Enums\KnowledgeSourceType;
 use App\Domains\KnowledgeHub\Enums\WebsiteImportStatus;
@@ -20,6 +19,7 @@ use App\Domains\Marketplace\Models\InstalledAgent;
 use App\Domains\WhatsApp\Enums\WhatsAppAccountStatus;
 use App\Domains\WhatsApp\Services\WhatsAppCloudClient;
 use App\Models\Business;
+use App\Services\WorkspaceNotificationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -97,7 +97,7 @@ class CustomAgentBuilder extends Component
     /**
      * Create the blank agent, then continue with connecting its WhatsApp number.
      */
-    public function createAgent(): void
+    public function createAgent(WorkspaceNotificationService $notifications): void
     {
         $this->resetFeedback();
         $business = $this->requireBusiness();
@@ -114,6 +114,14 @@ class CustomAgentBuilder extends Component
             'status' => InstalledAgentStatus::Draft,
             'config' => ['instructions' => $validated['instructions']],
         ]);
+
+        $notifications->notifyPlatformAdmins(
+            category: 'platform_product_installed',
+            title: "Custom agent created: {$agent->name}",
+            body: "{$business->name} created a custom agent.",
+            url: route('admin.products'),
+            business: $business,
+        );
 
         $this->redirectRoute('agents.custom', ['installedAgent' => $agent->getKey()], navigate: true);
     }
@@ -317,11 +325,7 @@ class CustomAgentBuilder extends Component
 
         $this->errorMessage = match (true) {
             $agent->whatsappAccount?->status !== WhatsAppAccountStatus::Connected => 'Connect a WhatsApp number in step 1 first.',
-            InstalledAgent::query()
-                ->where('whatsapp_account_id', $agent->whatsapp_account_id)
-                ->whereKeyNot($agent->getKey())
-                ->where('status', InstalledAgentStatus::Active->value)
-                ->exists() => 'Another agent is active on this WhatsApp number. Pause it first.',
+            ($other = $agent->otherActiveAgentOnSameNumber()) !== null => "{$other->name} is already active on this WhatsApp number. Pause it first, because only one agent can answer a number.",
             $agent->knowledgeSources->every(fn (KnowledgeSource $source): bool => $source->approvedVersion === null)
                 && ! (bool) $agent->mcpConnection?->tools->contains('is_enabled', true) => 'Add and approve some knowledge, or switch on a website tool, before going live.',
             $llm->driver() instanceof MockClinicLlmDriver => 'No AI model is set up on this platform yet. Contact your administrator.',
@@ -348,7 +352,7 @@ class CustomAgentBuilder extends Component
         $this->statusMessage = 'Agent paused.';
     }
 
-    public function render(WhatsAppCloudClient $client, ExternalCalendarService $calendar): View
+    public function render(WhatsAppCloudClient $client): View
     {
         $business = $this->requireBusiness();
         $agent = $this->agentId !== null
@@ -365,7 +369,6 @@ class CustomAgentBuilder extends Component
             'toolKinds' => ToolKind::cases(),
             'isAgentMode' => $agent?->mcpConnection?->status === IntegrationStatus::Connected
                 && $agent->mcpConnection->tools->contains('is_enabled', true),
-            'hasCalendar' => $calendar->hasConnectedCalendar($business),
             'embeddedSignupEnabled' => $embedded['enabled'],
             'metaAppId' => $embedded['app_id'],
             'embeddedSignupConfigId' => $embedded['config_id'],

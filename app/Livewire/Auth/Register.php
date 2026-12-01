@@ -6,6 +6,7 @@ use App\Domains\Marketplace\Models\AgentTemplate;
 use App\Enums\BusinessRole;
 use App\Models\Business;
 use App\Models\User;
+use App\Services\WorkspaceNotificationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ class Register extends Component
     /**
      * Register a new user and provision their initial business workspace.
      */
-    public function register(): void
+    public function register(WorkspaceNotificationService $notifications): void
     {
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -73,6 +74,14 @@ class Register extends Component
         Auth::login($user);
         session()->regenerate();
         session(['current_business_id' => $business->getKey()]);
+
+        $notifications->notifyPlatformAdmins(
+            category: 'platform_registration',
+            title: "New client registered: {$business->name}",
+            body: "{$user->name} ({$user->email}) created a {$business->industry} workspace.",
+            url: route('admin.overview'),
+            business: $business,
+        );
 
         $this->redirectRoute('dashboard', navigate: true);
     }

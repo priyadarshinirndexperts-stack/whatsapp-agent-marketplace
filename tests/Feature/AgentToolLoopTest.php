@@ -5,10 +5,6 @@ namespace Tests\Feature;
 use App\Domains\AgentRuntime\DTOs\AgentTurnResult;
 use App\Domains\AgentRuntime\Models\AgentTaskStep;
 use App\Domains\AgentRuntime\Services\AgentOrchestrator;
-use App\Domains\Inbox\Enums\ApprovalStatus;
-use App\Domains\Inbox\Models\ActionApproval;
-use App\Domains\Integrations\Enums\AppointmentStatus;
-use App\Domains\Integrations\Models\Appointment;
 use App\Domains\KnowledgeHub\Models\KnowledgeSource;
 use App\Domains\KnowledgeHub\Models\KnowledgeVersion;
 use App\Domains\Marketplace\Models\AgentTemplate;
@@ -47,7 +43,7 @@ class AgentToolLoopTest extends TestCase
         ]);
     }
 
-    public function test_the_agent_chains_several_tools_before_booking(): void
+    public function test_the_agent_chains_knowledge_and_enquiry_tools_before_replying(): void
     {
         $source = KnowledgeSource::factory()->create(['business_id' => $this->business->id, 'title' => 'Cleaning price']);
         KnowledgeVersion::factory()->create(['knowledge_source_id' => $source->id, 'version' => 1, 'content' => 'Cleaning costs 1500.']);
@@ -55,33 +51,33 @@ class AgentToolLoopTest extends TestCase
 
         $this->modelDecides(
             $this->tool('search_knowledge', ['query' => 'cleaning price']),
-            $this->tool('check_availability', ['scheduled_date' => '2026-12-01']),
-            $this->tool('create_booking', ['patient_name' => 'Riya', 'service_name' => 'Cleaning', 'scheduled_date' => '2026-12-01', 'scheduled_time' => '10:00']),
+            $this->tool('save_customer_details', ['name' => 'Riya', 'requirement' => 'Cleaning callback']),
+            ['reply_text' => 'Cleaning costs 1500. I have saved your callback request, Riya.', 'tool_call' => null, 'should_escalate' => false],
         );
 
-        $turn = $this->say('Book a cleaning tomorrow at 10, I am Riya. What does it cost?');
+        $turn = $this->say('What does cleaning cost? My name is Riya, please call me back.');
 
-        $this->assertStringContainsString('confirmed for 2026-12-01 at 10:00', $turn->replyText);
-        $this->assertSame(['search_knowledge', 'check_availability', 'create_booking'], AgentTaskStep::query()->orderBy('id')->pluck('step_key')->all());
+        $this->assertStringContainsString('Cleaning costs 1500.', $turn->replyText);
+        $this->assertSame(['search_knowledge', 'save_customer_details'], AgentTaskStep::query()->orderBy('id')->pluck('step_key')->all());
         $this->assertSame(['Cleaning price'], $turn->knowledgeTitlesUsed);
         Http::assertSentCount(3);
 
         $lastRequest = Http::recorded()->last()[0];
         $conversation = collect($lastRequest['messages'])->pluck('content')->implode("\n");
         $this->assertStringContainsString('Cleaning costs 1500.', $conversation);
-        $this->assertStringContainsString('Available slots on 2026-12-01', $conversation);
+        $this->assertStringContainsString('saved for the team', $conversation);
     }
 
     public function test_the_agent_stops_repeating_itself_and_at_the_step_limit(): void
     {
         $this->modelDecides(
-            $this->tool('check_availability', ['scheduled_date' => '2026-12-01']),
-            $this->tool('check_availability', ['scheduled_date' => '2026-12-01']),
+            $this->tool('search_knowledge', ['query' => 'hours']),
+            $this->tool('search_knowledge', ['query' => 'hours']),
         );
 
-        $repeated = $this->say('What is free tomorrow?');
+        $repeated = $this->say('What are your hours?');
 
-        $this->assertStringStartsWith('Available slots on 2026-12-01', $repeated->replyText);
+        $this->assertTrue($repeated->escalated);
         Http::assertSentCount(2);
     }
 
@@ -98,81 +94,17 @@ class AgentToolLoopTest extends TestCase
         Http::assertSentCount(5);
     }
 
-    public function test_a_customer_can_reschedule_their_own_booking(): void
+    public function test_built_in_booking_tools_are_not_available_without_mcp(): void
     {
-        $booking = $this->booking('APT-MINE01', self::CUSTOMER, '10:00');
-        $this->modelDecides($this->tool('reschedule_booking', ['reference_code' => 'APT-MINE01', 'scheduled_date' => '2026-12-02', 'scheduled_time' => '11:30']));
-
-        $turn = $this->say('Move my appointment to Wednesday 11:30');
-
-        $this->assertStringContainsString('moved to 2026-12-02 at 11:30 and confirmed', $turn->replyText);
-        $this->assertSame('2026-12-02', $booking->fresh()->scheduled_date->toDateString());
-        $this->assertSame('11:30', $booking->fresh()->scheduled_time);
-        Http::assertSent(fn (Request $request): bool => str_contains($request['messages'][0]['content'], 'APT-MINE01'));
-    }
-
-    public function test_rescheduling_to_a_taken_or_closed_slot_leaves_the_booking_unchanged(): void
-    {
-        $booking = $this->booking('APT-MINE01', self::CUSTOMER, '10:00');
-        $this->booking('APT-OTHER1', '+15559999999', '11:00');
         $this->modelDecides(
-            $this->tool('reschedule_booking', ['reference_code' => 'APT-MINE01', 'scheduled_date' => '2026-12-01', 'scheduled_time' => '11:00']),
-            $this->tool('reschedule_booking', ['reference_code' => 'APT-MINE01', 'scheduled_date' => '2026-12-06', 'scheduled_time' => '10:00']),
+            $this->tool('create_booking', ['patient_name' => 'Riya', 'service_name' => 'Cleaning']),
+            ['reply_text' => 'I can answer questions or pass your request to our team.', 'tool_call' => null, 'should_escalate' => false],
         );
 
-        $this->assertStringContainsString('your booking is unchanged', $this->say('Move it to 11')->replyText);
-        $this->assertStringContainsString('closed on Sundays', $this->say('Then Sunday')->replyText);
-        $this->assertSame('10:00', $booking->fresh()->scheduled_time);
-    }
+        $turn = $this->say('Book Cleaning for me');
 
-    public function test_rescheduling_needing_approval_asks_staff_again(): void
-    {
-        $this->agent->update(['config' => ['permitted_actions' => ['require_staff_approval_for_confirmations' => true]]]);
-        $booking = $this->booking('APT-MINE01', self::CUSTOMER, '10:00');
-        $this->modelDecides($this->tool('reschedule_booking', ['scheduled_date' => '2026-12-02', 'scheduled_time' => '09:30']));
-
-        $this->say('Move my appointment to Wednesday 9:30');
-
-        $this->assertSame(AppointmentStatus::PendingApproval, $booking->fresh()->status);
-        $this->assertStringContainsString('2026-12-02 at 09:30', ActionApproval::query()->sole()->summary);
-    }
-
-    public function test_a_customer_can_cancel_and_the_waiting_approval_closes(): void
-    {
-        $booking = $this->booking('APT-MINE01', self::CUSTOMER, '10:00');
-        $approval = ActionApproval::factory()->create(['business_id' => $this->business->id, 'appointment_id' => $booking->id]);
-        $this->modelDecides($this->tool('cancel_booking', ['reference_code' => 'APT-MINE01']));
-
-        $turn = $this->say('Please cancel my appointment');
-
-        $this->assertStringContainsString('is cancelled', $turn->replyText);
-        $this->assertSame(AppointmentStatus::Cancelled, $booking->fresh()->status);
-        $this->assertSame(ApprovalStatus::Expired, $approval->fresh()->status);
-    }
-
-    public function test_nobody_can_touch_another_customers_booking(): void
-    {
-        $theirs = $this->booking('APT-OTHER1', '+15559999999', '11:00');
-        $this->modelDecides(
-            $this->tool('cancel_booking', ['reference_code' => 'APT-OTHER1']),
-            $this->tool('reschedule_booking', ['reference_code' => 'APT-OTHER1', 'scheduled_date' => '2026-12-02', 'scheduled_time' => '09:00']),
-        );
-
-        $this->assertStringContainsString('could not find', $this->say('Cancel APT-OTHER1')->replyText);
-        $this->assertStringContainsString('could not find', $this->say('Move APT-OTHER1')->replyText);
-        $this->assertSame(AppointmentStatus::Confirmed, $theirs->fresh()->status);
-        $this->assertSame('11:00', $theirs->fresh()->scheduled_time);
-        Http::assertNotSent(fn (Request $request): bool => str_contains($request['messages'][0]['content'], 'APT-OTHER1'));
-    }
-
-    public function test_booking_tools_are_refused_when_booking_is_turned_off(): void
-    {
-        $this->agent->update(['config' => ['permitted_actions' => ['collect_booking_request' => false]]]);
-        $booking = $this->booking('APT-MINE01', self::CUSTOMER, '10:00');
-        $this->modelDecides($this->tool('cancel_booking', ['reference_code' => 'APT-MINE01']));
-
-        $this->assertStringContainsString('cannot make bookings here', $this->say('Cancel it')->replyText);
-        $this->assertSame(AppointmentStatus::Confirmed, $booking->fresh()->status);
+        $this->assertSame('I can answer questions or pass your request to our team.', $turn->replyText);
+        Http::assertSent(fn (Request $request): bool => str_contains((string) $request['messages'][0]['content'], 'Knowledge Hub FAQ, enquiry intake, and Team Inbox handover assistant'));
     }
 
     public function test_a_native_tool_call_rejected_by_the_provider_is_still_run(): void
@@ -180,14 +112,14 @@ class AgentToolLoopTest extends TestCase
         Http::fake(['https://llm.example/v1/chat/completions' => Http::sequence()
             ->push(['error' => [
                 'code' => 'tool_use_failed',
-                'failed_generation' => json_encode(['name' => 'functions.check_availability', 'arguments' => ['scheduled_date' => '2026-12-01']]),
+                'failed_generation' => json_encode(['name' => 'functions.search_knowledge', 'arguments' => ['query' => 'hours']]),
             ]], 400)
-            ->push(['choices' => [['message' => ['content' => json_encode(['reply_text' => '10:00 is free tomorrow.'])]]]])]);
+            ->push(['choices' => [['message' => ['content' => json_encode(['reply_text' => 'Open Mon-Sat.'])]]]])]);
 
-        $turn = $this->say('What is free tomorrow?');
+        $turn = $this->say('What are your hours?');
 
-        $this->assertSame('10:00 is free tomorrow.', $turn->replyText);
-        $this->assertSame('check_availability', AgentTaskStep::query()->sole()->step_key);
+        $this->assertSame('Open Mon-Sat.', $turn->replyText);
+        $this->assertSame('search_knowledge', AgentTaskStep::query()->sole()->step_key);
     }
 
     public function test_a_wrapped_native_tool_call_is_unwrapped(): void
@@ -195,12 +127,12 @@ class AgentToolLoopTest extends TestCase
         Http::fake(['https://llm.example/v1/chat/completions' => Http::sequence()
             ->push(['error' => [
                 'code' => 'tool_use_failed',
-                'failed_generation' => json_encode(['name' => 'tool_call', 'arguments' => ['name' => 'check_availability', 'arguments' => ['scheduled_date' => '2026-12-01']]]),
+                'failed_generation' => json_encode(['name' => 'tool_call', 'arguments' => ['name' => 'search_knowledge', 'arguments' => ['query' => 'hours']]]),
             ]], 400)
-            ->push(['choices' => [['message' => ['content' => json_encode(['reply_text' => '10:00 is free.'])]]]])]);
+            ->push(['choices' => [['message' => ['content' => json_encode(['reply_text' => 'Open Mon-Sat.'])]]]])]);
 
-        $this->assertSame('10:00 is free.', $this->say('What is free tomorrow?')->replyText);
-        $this->assertSame('check_availability', AgentTaskStep::query()->sole()->step_key);
+        $this->assertSame('Open Mon-Sat.', $this->say('What are your hours?')->replyText);
+        $this->assertSame('search_knowledge', AgentTaskStep::query()->sole()->step_key);
     }
 
     public function test_a_short_rate_limit_is_waited_out_once(): void
@@ -262,20 +194,5 @@ class AgentToolLoopTest extends TestCase
     private function tool(string $name, array $arguments): array
     {
         return ['reply_text' => '', 'tool_call' => ['name' => $name, 'arguments' => $arguments], 'should_escalate' => false];
-    }
-
-    private function booking(string $reference, string $phone, string $time): Appointment
-    {
-        return Appointment::query()->create([
-            'business_id' => $this->business->id,
-            'reference_code' => $reference,
-            'patient_name' => 'Riya',
-            'patient_phone' => $phone,
-            'service_name' => 'Checkup',
-            'scheduled_date' => '2026-12-01',
-            'scheduled_time' => $time,
-            'duration_minutes' => 30,
-            'status' => AppointmentStatus::Confirmed,
-        ]);
     }
 }

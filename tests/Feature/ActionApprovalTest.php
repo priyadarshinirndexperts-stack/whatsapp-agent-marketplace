@@ -4,10 +4,9 @@ namespace Tests\Feature;
 
 use App\Domains\AgentRuntime\Enums\TaskRunStatus;
 use App\Domains\AgentRuntime\Models\AgentTaskRun;
-use App\Domains\AgentRuntime\Services\AgentOrchestrator;
 use App\Domains\Inbox\Enums\ApprovalStatus;
-use App\Domains\Inbox\Models\ActionApproval;
 use App\Domains\Inbox\Models\Conversation;
+use App\Domains\Inbox\Services\ApprovalService;
 use App\Domains\Integrations\Enums\AppointmentStatus;
 use App\Domains\Integrations\Models\Appointment;
 use App\Domains\Marketplace\Enums\InstalledAgentStatus;
@@ -60,19 +59,28 @@ class ActionApprovalTest extends TestCase
         ]);
 
         $tomorrow = now()->addDay()->toDateString();
+        $approvals = app(ApprovalService::class);
 
-        $turn = app(AgentOrchestrator::class)->handleTurn(
-            agent: $agent,
-            sessionId: "conv:{$conversation->id}",
-            userMessage: "Book Dental Checkup on {$tomorrow} at 10:30 AM, my name is Riya Sharma",
-            history: [],
-            contactPhone: '+15551112222',
-            conversationId: $conversation->id,
-        );
-
-        $approval = ActionApproval::query()->where('business_id', $business->id)->firstOrFail();
-        $appointment = Appointment::query()->where('reference_code', $turn->verifiedExternalRef)->firstOrFail();
-        $taskRun = AgentTaskRun::query()->findOrFail($turn->taskRunId);
+        $firstRun = AgentTaskRun::query()->create([
+            'business_id' => $business->id,
+            'installed_agent_id' => $agent->id,
+            'session_id' => "conv:{$conversation->id}",
+            'task_key' => 'assistant_turn',
+            'status' => TaskRunStatus::PendingApproval,
+            'collected_data' => [],
+        ]);
+        $appointment = Appointment::query()->create([
+            'business_id' => $business->id,
+            'installed_agent_id' => $agent->id,
+            'reference_code' => 'APT-APP01',
+            'patient_name' => 'Riya Sharma',
+            'patient_phone' => '+15551112222',
+            'service_name' => 'Dental Checkup',
+            'scheduled_date' => $tomorrow,
+            'scheduled_time' => '10:30',
+            'status' => AppointmentStatus::PendingApproval,
+        ]);
+        $approval = $approvals->createForAppointment($agent, $firstRun, $appointment, $conversation->id);
 
         $this->assertSame(ApprovalStatus::Pending, $approval->status);
         $this->assertSame(AppointmentStatus::PendingApproval, $appointment->status);
@@ -86,34 +94,39 @@ class ActionApprovalTest extends TestCase
 
         $this->assertSame(ApprovalStatus::Approved, $approval->fresh()->status);
         $this->assertSame(AppointmentStatus::Confirmed, $appointment->fresh()->status);
-        $this->assertSame(TaskRunStatus::Completed, $taskRun->fresh()->status);
+        $this->assertSame(TaskRunStatus::Completed, $firstRun->fresh()->status);
         $this->assertDatabaseHas('messages', [
             'conversation_id' => $conversation->id,
             'wamid' => 'wamid.confirm.1',
         ]);
 
         // Test rejecting a second pending approval cancels its appointment
-        $secondTurn = app(AgentOrchestrator::class)->handleTurn(
-            agent: $agent,
-            sessionId: 'conv:reject-test',
-            userMessage: "Book Dental Checkup on {$tomorrow} at 11:30 AM, my name is Aman Verma",
-            history: [],
-            contactPhone: '+15553334444',
-            conversationId: $conversation->id,
-        );
-
-        $secondApproval = ActionApproval::query()
-            ->where('status', ApprovalStatus::Pending->value)
-            ->firstOrFail();
+        $secondRun = AgentTaskRun::query()->create([
+            'business_id' => $business->id,
+            'installed_agent_id' => $agent->id,
+            'session_id' => 'conv:reject-test',
+            'task_key' => 'assistant_turn',
+            'status' => TaskRunStatus::PendingApproval,
+            'collected_data' => [],
+        ]);
+        $secondAppointment = Appointment::query()->create([
+            'business_id' => $business->id,
+            'installed_agent_id' => $agent->id,
+            'reference_code' => 'APT-REJ02',
+            'patient_name' => 'Aman Verma',
+            'patient_phone' => '+15553334444',
+            'service_name' => 'Dental Checkup',
+            'scheduled_date' => $tomorrow,
+            'scheduled_time' => '11:30',
+            'status' => AppointmentStatus::PendingApproval,
+        ]);
+        $secondApproval = $approvals->createForAppointment($agent, $secondRun, $secondAppointment, $conversation->id);
 
         Livewire::test(TeamInbox::class)
             ->call('rejectAction', $secondApproval->id)
             ->assertSee('Action rejected.');
 
         $this->assertSame(ApprovalStatus::Rejected, $secondApproval->fresh()->status);
-        $this->assertSame(
-            AppointmentStatus::Cancelled,
-            Appointment::query()->where('reference_code', $secondTurn->verifiedExternalRef)->value('status')
-        );
+        $this->assertSame(AppointmentStatus::Cancelled, $secondAppointment->fresh()->status);
     }
 }

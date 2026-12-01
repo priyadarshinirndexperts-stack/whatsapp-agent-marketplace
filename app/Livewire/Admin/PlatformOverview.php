@@ -2,36 +2,24 @@
 
 namespace App\Livewire\Admin;
 
-use App\Domains\AgentRuntime\Models\AgentTaskRun;
-use App\Domains\Integrations\Models\Appointment;
-use App\Domains\Integrations\Services\ExternalCalendarService;
 use App\Domains\Marketplace\Enums\InstalledAgentStatus;
 use App\Domains\Marketplace\Models\AgentTemplate;
 use App\Domains\Marketplace\Models\InstalledAgent;
 use App\Domains\WhatsApp\Enums\WhatsAppAccountStatus;
 use App\Domains\WhatsApp\Models\WhatsAppAccount;
-use App\Domains\WhatsApp\Models\WhatsAppWebhookEvent;
 use App\Models\Business;
-use App\Models\PlatformSetting;
 use App\Models\User;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
-use InvalidArgumentException;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
-#[Title('Platform Super Admin')]
+#[Title('Admin Platform')]
 class PlatformOverview extends Component
 {
     public string $tab = 'businesses';
 
     public string $search = '';
-
-    public string $googleClientId = '';
-
-    public string $googleClientSecret = '';
-
-    public string $googleRedirectUri = '';
 
     public ?string $statusMessage = null;
 
@@ -44,8 +32,12 @@ class PlatformOverview extends Component
             abort(403, 'Platform administrator access required.');
         }
 
-        $this->googleClientId = (string) PlatformSetting::getValue(ExternalCalendarService::SETTING_GOOGLE_CLIENT_ID, '');
-        $this->googleRedirectUri = (string) PlatformSetting::getValue(ExternalCalendarService::SETTING_GOOGLE_REDIRECT_URI, '');
+        $this->tab = match (true) {
+            request()->routeIs('admin.products') => 'agents',
+            request()->routeIs('admin.users') => 'users',
+            request()->routeIs('admin.whatsapp') => 'whatsapp',
+            default => 'businesses',
+        };
     }
 
     /**
@@ -53,59 +45,9 @@ class PlatformOverview extends Component
      */
     public function setTab(string $tab): void
     {
-        $this->tab = in_array($tab, ['businesses', 'whatsapp', 'agents', 'activity', 'users', 'settings'], true)
+        $this->tab = in_array($tab, ['businesses', 'whatsapp', 'agents', 'users'], true)
             ? $tab
             : 'businesses';
-    }
-
-    /**
-     * Save platform-wide Google OAuth Client ID & Secret for 1-click Calendar sign-in across workspaces.
-     */
-    public function saveGoogleOAuthSettings(ExternalCalendarService $calendar): void
-    {
-        if (! Auth::user()?->isSuperAdmin()) {
-            abort(403);
-        }
-
-        $this->statusMessage = null;
-        $hasExistingSecret = trim((string) PlatformSetting::getValue(ExternalCalendarService::SETTING_GOOGLE_CLIENT_SECRET, '')) !== '';
-
-        $validated = $this->validate([
-            'googleClientId' => ['required', 'string', 'max:255'],
-            'googleClientSecret' => [$hasExistingSecret ? 'nullable' : 'required', 'string', 'max:255'],
-            'googleRedirectUri' => ['nullable', 'url', 'max:500'],
-        ]);
-
-        try {
-            $calendar->savePlatformGoogleOAuthApp(
-                $validated['googleClientId'],
-                $validated['googleClientSecret'] ?? null,
-                $validated['googleRedirectUri'] ?? null,
-            );
-        } catch (InvalidArgumentException $exception) {
-            $this->addError('googleClientSecret', $exception->getMessage());
-
-            return;
-        }
-
-        $this->googleClientSecret = '';
-        $this->statusMessage = 'Platform-wide Google Calendar OAuth credentials saved. All workspaces can now use 1-click Google Calendar sign-in.';
-    }
-
-    /**
-     * Remove platform-wide Google OAuth credentials from database settings.
-     */
-    public function clearGoogleOAuthSettings(ExternalCalendarService $calendar): void
-    {
-        if (! Auth::user()?->isSuperAdmin()) {
-            abort(403);
-        }
-
-        $calendar->clearPlatformGoogleOAuthApp();
-        $this->googleClientId = '';
-        $this->googleClientSecret = '';
-        $this->googleRedirectUri = '';
-        $this->statusMessage = 'Platform-wide Google Calendar OAuth credentials removed.';
     }
 
     /**
@@ -135,13 +77,11 @@ class PlatformOverview extends Component
             'whatsapp_total' => WhatsAppAccount::query()->count(),
             'agents_active' => InstalledAgent::query()->where('status', InstalledAgentStatus::Active->value)->count(),
             'agents_total' => InstalledAgent::query()->count(),
-            'appointments' => Appointment::query()->count(),
-            'task_runs' => AgentTaskRun::query()->count(),
-            'webhook_events' => WhatsAppWebhookEvent::query()->count(),
         ];
 
         $businesses = Business::query()
-            ->withCount(['users', 'whatsappAccounts', 'installedAgents', 'knowledgeSources', 'appointments'])
+            ->with('users')
+            ->withCount(['users', 'whatsappAccounts', 'installedAgents', 'knowledgeSources'])
             ->when($term !== '', function ($query) use ($term): void {
                 $like = "%{$term}%";
                 $query->where(function ($sub) use ($like): void {
@@ -158,14 +98,16 @@ class PlatformOverview extends Component
             ->latest('id')
             ->get();
 
-        $webhookEvents = WhatsAppWebhookEvent::query()
-            ->with('whatsappAccount.business')
-            ->latest('id')
-            ->limit(25)
-            ->get();
-
         $installedAgents = InstalledAgent::query()
-            ->with(['business', 'template', 'whatsappAccount'])
+            ->with(['business.users', 'template', 'whatsappAccount'])
+            ->when($term !== '', function ($query) use ($term): void {
+                $like = "%{$term}%";
+                $query->where(function ($sub) use ($like): void {
+                    $sub->where('name', 'like', $like)
+                        ->orWhereHas('business', fn ($q) => $q->where('name', 'like', $like))
+                        ->orWhereHas('template', fn ($q) => $q->where('name', 'like', $like));
+                });
+            })
             ->latest('id')
             ->get();
 
@@ -175,20 +117,8 @@ class PlatformOverview extends Component
             ->orderBy('name')
             ->get();
 
-        $appointments = Appointment::query()
-            ->with(['business', 'installedAgent'])
-            ->latest('id')
-            ->limit(30)
-            ->get();
-
-        $taskRuns = AgentTaskRun::query()
-            ->with(['business', 'installedAgent'])
-            ->latest('id')
-            ->limit(30)
-            ->get();
-
         $users = User::query()
-            ->with('businesses')
+            ->with(['businesses.installedAgents.template'])
             ->when($term !== '', function ($query) use ($term): void {
                 $like = "%{$term}%";
                 $query->where(function ($sub) use ($like): void {
@@ -199,20 +129,13 @@ class PlatformOverview extends Component
             ->latest('id')
             ->get();
 
-        $platformGoogleSecretSaved = trim((string) PlatformSetting::getValue(ExternalCalendarService::SETTING_GOOGLE_CLIENT_SECRET, '')) !== '';
-
         return view('livewire.admin.platform-overview', [
             'stats' => $stats,
             'businesses' => $businesses,
             'whatsappAccounts' => $whatsappAccounts,
-            'webhookEvents' => $webhookEvents,
             'installedAgents' => $installedAgents,
             'templates' => $templates,
-            'appointments' => $appointments,
-            'taskRuns' => $taskRuns,
             'users' => $users,
-            'platformGoogleSecretSaved' => $platformGoogleSecretSaved,
-            'defaultGoogleRedirectUri' => route('integrations.google.callback'),
         ]);
     }
 }

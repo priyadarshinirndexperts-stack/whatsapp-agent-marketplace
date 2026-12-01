@@ -47,7 +47,7 @@ class NotificationBell extends Component
                 id: $notification->id,
                 title: (string) ($data['title'] ?? 'Workspace Alert'),
                 body: (string) ($data['body'] ?? ''),
-                url: (string) ($data['url'] ?? route('dashboard')),
+                url: (string) ($data['url'] ?? ($user->isSuperAdmin() ? route('admin.overview') : route('dashboard'))),
                 category: (string) ($data['category'] ?? 'general'),
                 severity: (string) ($data['severity'] ?? 'info'),
             );
@@ -75,7 +75,7 @@ class NotificationBell extends Component
 
         $notification->markAsRead();
 
-        $url = (string) ($notification->data['url'] ?? route('dashboard'));
+        $url = (string) ($notification->data['url'] ?? ($user->isSuperAdmin() ? route('admin.overview') : route('dashboard')));
         $this->redirect($url, navigate: true);
     }
 
@@ -126,12 +126,22 @@ class NotificationBell extends Component
         $query = $unreadOnly ? $user->unreadNotifications() : $user->notifications();
         $items = $query->latest('created_at')->limit(50)->get();
 
-        if (! $business instanceof Business) {
-            return $items;
-        }
+        $isSuperAdmin = $user->isSuperAdmin();
 
         return $items
-            ->filter(fn (DatabaseNotification $notification): bool => (int) ($notification->data['business_id'] ?? 0) === $business->getKey())
+            ->filter(function (DatabaseNotification $notification) use ($business, $isSuperAdmin): bool {
+                $scope = (string) ($notification->data['scope'] ?? 'workspace');
+
+                if ($scope === 'platform') {
+                    return $isSuperAdmin;
+                }
+
+                if (! $business instanceof Business) {
+                    return false;
+                }
+
+                return (int) ($notification->data['business_id'] ?? 0) === $business->getKey();
+            })
             ->values();
     }
 }

@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Enums\BusinessRole;
 use App\Models\Business;
+use App\Models\User;
+use App\Notifications\PlatformAdminAlertNotification;
 use App\Notifications\WorkspaceAlertNotification;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
@@ -98,6 +100,46 @@ class WorkspaceNotificationService
         } catch (Throwable $exception) {
             Log::warning('Failed sending workspace push notification', [
                 'business_id' => $business->getKey(),
+                'category' => $category,
+                'error' => $exception->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Notify platform administrators about SaaS account, user, or product events.
+     */
+    public function notifyPlatformAdmins(
+        string $category,
+        string $title,
+        string $body,
+        string $url,
+        ?Business $business = null,
+        string $severity = 'info',
+    ): void {
+        try {
+            $admins = User::query()
+                ->where('is_super_admin', true)
+                ->get();
+
+            if ($admins->isEmpty()) {
+                return;
+            }
+
+            Notification::send(
+                $admins,
+                new PlatformAdminAlertNotification(
+                    businessId: $business?->getKey(),
+                    category: $category,
+                    title: Str::limit(trim($title), 140, ''),
+                    body: Str::limit(trim($body), 240, ''),
+                    url: $url,
+                    severity: $severity,
+                ),
+            );
+        } catch (Throwable $exception) {
+            Log::warning('Failed sending platform admin notification', [
+                'business_id' => $business?->getKey(),
                 'category' => $category,
                 'error' => $exception->getMessage(),
             ]);

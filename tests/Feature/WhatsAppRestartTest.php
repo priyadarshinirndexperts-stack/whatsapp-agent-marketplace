@@ -35,9 +35,9 @@ class WhatsAppRestartTest extends TestCase
         $this->seed(AgentTemplateSeeder::class);
 
         Http::fake([
-            'https://graph.facebook.com/*/messages' => fn() => Http::response([
+            'https://graph.facebook.com/*/messages' => fn () => Http::response([
                 'messaging_product' => 'whatsapp',
-                'messages' => [['id' => 'wamid.out.' . Str::uuid()]],
+                'messages' => [['id' => 'wamid.out.'.Str::uuid()]],
             ], 200),
         ]);
 
@@ -54,13 +54,12 @@ class WhatsAppRestartTest extends TestCase
         $webhookEvent = WhatsAppWebhookEvent::factory()->create(['whatsapp_account_id' => $account->id]);
         $listener = app(HandleWhatsAppMessageReceived::class);
 
-        // 1. Start a booking flow so a conversation, messages, and an in-progress task run exist.
-        $listener->handle($this->inboundEvent($webhookEvent, $account, '15551112222', 'wamid.in.1', 'I want to book an appointment'));
+        // 1. Start a conversation with customer details so a conversation, messages, and an active task run exist.
+        $listener->handle($this->inboundEvent($webhookEvent, $account, '15551112222', 'wamid.in.1', 'Hello, can you share clinic hours?'));
 
         $oldConversation = Conversation::query()->sole();
         $oldTaskRun = AgentTaskRun::query()->where('session_id', "conv:{$oldConversation->id}")->sole();
-        $this->assertSame(TaskRunStatus::InProgress, $oldTaskRun->status);
-        $this->assertTrue((bool) data_get($oldTaskRun->collected_data, 'booking_in_progress'));
+        $oldTaskRun->update(['collected_data' => ['customer_details' => ['name' => 'Riya']]]);
 
         // 2. Customer types "Restart" (case-insensitive) -> old chat resolved, new AI chat opened.
         $listener->handle($this->inboundEvent($webhookEvent, $account, '15551112222', 'wamid.in.2', '  Restart  '));
@@ -102,9 +101,9 @@ class WhatsAppRestartTest extends TestCase
         $this->seed(AgentTemplateSeeder::class);
 
         Http::fake([
-            'https://graph.facebook.com/*/messages' => fn() => Http::response([
+            'https://graph.facebook.com/*/messages' => fn () => Http::response([
                 'messaging_product' => 'whatsapp',
-                'messages' => [['id' => 'wamid.out.' . Str::uuid()]],
+                'messages' => [['id' => 'wamid.out.'.Str::uuid()]],
             ], 200),
             'https://llm.example/v1/chat/completions' => Http::response([
                 'choices' => [
@@ -119,7 +118,7 @@ class WhatsAppRestartTest extends TestCase
                                 'lead_details' => [],
                             ]),
                         ],
-                    ]
+                    ],
                 ],
             ], 200),
         ]);
@@ -184,7 +183,7 @@ class WhatsAppRestartTest extends TestCase
         $listener->handle($this->inboundEvent($webhookEvent, $account, '15553334444', 'wamid.in.next', 'Hi there'));
 
         Http::assertSent(function (Request $request): bool {
-            if (!str_contains($request->url(), 'llm.example')) {
+            if (! str_contains($request->url(), 'llm.example')) {
                 return false;
             }
 
@@ -192,7 +191,7 @@ class WhatsAppRestartTest extends TestCase
             $historyContents = collect($request['messages'])->pluck('content')->implode("\n");
 
             return str_contains($system, 'Known so far: {}')
-                && !str_contains($historyContents, 'Indiranagar');
+                && ! str_contains($historyContents, 'Indiranagar');
         });
     }
 

@@ -121,6 +121,55 @@ class MetaTemplateSubmissionService
     }
 
     /**
+     * Pull existing templates (including Meta-verified ones) from Meta into the workspace library.
+     */
+    public function syncFromAccount(WhatsAppAccount $account): int
+    {
+        $remoteTemplates = $this->client->listMessageTemplates($account);
+        $synced = 0;
+
+        foreach ($remoteTemplates as $remote) {
+            $name = trim((string) ($remote['name'] ?? ''));
+            $language = trim((string) ($remote['language'] ?? 'en_US')) ?: 'en_US';
+
+            if ($name === '') {
+                continue;
+            }
+
+            $body = $this->extractBodyText($remote['components'] ?? null);
+            $status = MetaTemplateStatus::fromMeta((string) ($remote['status'] ?? '')) ?? MetaTemplateStatus::Pending;
+            $reason = trim((string) ($remote['rejected_reason'] ?? ''));
+
+            $template = MessageTemplate::query()->firstOrNew([
+                'business_id' => $account->business_id,
+                'name' => $name,
+                'language' => $language,
+            ]);
+
+            $template->fill([
+                'whatsapp_account_id' => $account->getKey(),
+                'category' => MessageTemplateCategory::WhatsAppTemplate,
+                'industry' => $template->industry ?? $account->business?->industry,
+                'body' => $body !== '' ? $body : ($template->body ?: "Template {$name}"),
+                'is_active' => $status === MetaTemplateStatus::Approved || ($template->exists ? $template->is_active : true),
+                'meta_category' => strtoupper((string) ($remote['category'] ?? ($template->meta_category ?: 'UTILITY'))),
+                'meta_template_id' => isset($remote['id']) ? (string) $remote['id'] : $template->meta_template_id,
+                'meta_status' => $status,
+                'meta_rejection_reason' => $status === MetaTemplateStatus::Rejected && $reason !== '' && strtoupper($reason) !== 'NONE'
+                    ? $this->humanizeReason($reason)
+                    : null,
+                'meta_submitted_at' => $template->meta_submitted_at ?? now(),
+                'meta_status_updated_at' => now(),
+            ]);
+            $template->save();
+
+            $synced++;
+        }
+
+        return $synced;
+    }
+
+    /**
      * Apply a "message_template_status_update" webhook change sent by Meta for a WhatsApp Business Account.
      *
      * @param  array<string, mixed>  $value
@@ -285,5 +334,20 @@ class MetaTemplateSubmissionService
             'SCAM' => 'Meta flagged the content as a possible scam.',
             default => ucfirst(strtolower(str_replace('_', ' ', $reason))).'.',
         };
+    }
+
+    private function extractBodyText(mixed $components): string
+    {
+        if (! is_array($components)) {
+            return '';
+        }
+
+        foreach ($components as $component) {
+            if (is_array($component) && strtoupper((string) ($component['type'] ?? '')) === 'BODY') {
+                return trim((string) ($component['text'] ?? ''));
+            }
+        }
+
+        return '';
     }
 }

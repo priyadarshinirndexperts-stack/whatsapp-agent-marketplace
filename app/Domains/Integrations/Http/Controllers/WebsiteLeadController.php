@@ -10,6 +10,7 @@ use App\Domains\Inbox\Models\Contact;
 use App\Domains\Inbox\Models\Conversation;
 use App\Domains\Inbox\Models\Message;
 use App\Domains\Integrations\Services\WebsiteIntegrationService;
+use App\Domains\Marketplace\Enums\InstalledAgentStatus;
 use App\Domains\WhatsApp\Enums\WhatsAppAccountStatus;
 use App\Domains\WhatsApp\Models\WhatsAppAccount;
 use App\Domains\WhatsApp\Services\WhatsAppCloudClient;
@@ -78,12 +79,12 @@ class WebsiteLeadController
             ->latest('id')
             ->first();
 
-        $activeAgent = $connectedAccount instanceof WhatsAppAccount
-            ? $business->installedAgents()
-                ->where('whatsapp_account_id', $connectedAccount->getKey())
-                ->latest('id')
-                ->first()
-            : $business->installedAgents()->latest('id')->first();
+        // Only an agent that is live may own the lead; paused, draft and testing agents never answer customers.
+        $activeAgent = $business->installedAgents()
+            ->where('status', InstalledAgentStatus::Active->value)
+            ->when($connectedAccount instanceof WhatsAppAccount, fn ($query) => $query->where('whatsapp_account_id', $connectedAccount->getKey()))
+            ->latest('id')
+            ->first();
 
         $consent = (bool) ($validated['consent'] ?? false);
 

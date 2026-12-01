@@ -11,7 +11,6 @@ use App\Domains\Inbox\Models\Conversation;
 use App\Domains\Inbox\Models\ConversationNote;
 use App\Domains\Integrations\Enums\AppointmentStatus;
 use App\Domains\Integrations\Models\Appointment;
-use App\Domains\Integrations\Services\ExternalCalendarService;
 use App\Domains\Integrations\Services\WebsiteIntegrationService;
 use App\Domains\Marketplace\Models\InstalledAgent;
 use App\Models\User;
@@ -70,7 +69,7 @@ class ApprovalService
                 body: $approval->summary,
                 url: $conversationId !== null
                     ? route('inbox.index', ['conversation' => $conversationId])
-                    : route('appointments.index'),
+                    : route('inbox.index'),
                 severity: 'urgent',
             );
         }
@@ -135,10 +134,6 @@ class ApprovalService
                 'appointment.confirmed',
                 $approval->appointment,
             );
-            app(ExternalCalendarService::class)->pushAppointmentToGoogle(
-                $approval->appointment->business,
-                $approval->appointment,
-            );
         }
     }
 
@@ -186,10 +181,6 @@ class ApprovalService
             $this->websiteIntegrations->dispatchAppointmentEvent(
                 $cancelledAppointment->business,
                 'appointment.cancelled',
-                $cancelledAppointment,
-            );
-            app(ExternalCalendarService::class)->deleteAppointmentFromGoogle(
-                $cancelledAppointment->business,
                 $cancelledAppointment,
             );
         }

@@ -110,9 +110,9 @@ class UserProfile extends Component
             'newPassword' => ['required', 'string', 'confirmed', PasswordRule::defaults()],
         ]);
 
-        $user->update([
-            'password' => Hash::make($validated['newPassword']),
-        ]);
+        $user->password = Hash::make($validated['newPassword']);
+        $user->must_change_password = false;
+        $user->save();
 
         $this->reset(['newPassword', 'newPassword_confirmation']);
         $this->statusMessage = 'Password updated successfully.';
@@ -138,6 +138,7 @@ class UserProfile extends Component
             'role' => $role,
             'canManageWorkspace' => $canManageWorkspace,
             'workspaces' => $workspaces,
+            'mustChangePassword' => (bool) $user?->must_change_password,
             'industries' => [
                 'Healthcare & Clinics',
                 'Real Estate',

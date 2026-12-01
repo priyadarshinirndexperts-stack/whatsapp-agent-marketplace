@@ -7,22 +7,22 @@ use App\Domains\Inbox\Enums\MetaTemplateStatus;
 use App\Domains\Inbox\Models\MessageTemplate;
 use App\Domains\Inbox\Services\MessageTemplateLibraryService;
 use App\Domains\Inbox\Services\MetaTemplateSubmissionService;
-use App\Domains\Integrations\Services\WebsiteIntegrationService;
+use App\Domains\WhatsApp\Enums\WhatsAppAccountStatus;
+use App\Domains\WhatsApp\Models\WhatsAppAccount;
 use App\Models\Business;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Title;
 use Livewire\Component;
+use Throwable;
 
 #[Title('Message Templates')]
 class MessageTemplatesManager extends Component
 {
-    public string $categoryFilter = 'all';
+    public string $statusFilter = 'all';
 
     public string $search = '';
-
-    public string $importIndustry = 'General Business';
 
     public bool $showEditor = false;
 
@@ -30,7 +30,7 @@ class MessageTemplatesManager extends Component
 
     public string $name = '';
 
-    public string $category = MessageTemplateCategory::QuickReply->value;
+    public string $metaCategory = 'UTILITY';
 
     public string $language = 'en_US';
 
@@ -48,10 +48,6 @@ class MessageTemplatesManager extends Component
 
         if ($business instanceof Business) {
             $library->ensureStarterTemplatesForBusiness($business);
-
-            if (in_array($business->industry, $library->availableIndustries(), true)) {
-                $this->importIndustry = (string) $business->industry;
-            }
         }
     }
 
@@ -64,7 +60,7 @@ class MessageTemplatesManager extends Component
     }
 
     /**
-     * Open an empty editor form to create a custom message template.
+     * Open an empty editor form to create a custom Meta template.
      */
     public function startCreate(): void
     {
@@ -75,16 +71,16 @@ class MessageTemplatesManager extends Component
     }
 
     /**
-     * Load an existing workspace template into the customization editor.
+     * Load an existing Meta template into the editor.
      */
     public function startEdit(int $templateId): void
     {
         $business = $this->requireManager();
-        $template = $business->messageTemplates()->findOrFail($templateId);
+        $template = $this->findMetaTemplate($business, $templateId);
 
         $this->editingTemplateId = $template->getKey();
         $this->name = $template->name;
-        $this->category = $template->category->value;
+        $this->metaCategory = strtoupper((string) ($template->meta_category ?: 'UTILITY'));
         $this->language = $template->language;
         $this->body = $template->body;
         $this->isActive = $template->is_active;
@@ -101,55 +97,76 @@ class MessageTemplatesManager extends Component
     }
 
     /**
-     * Save a new custom template or update an existing workspace template.
+     * Save a new custom Meta template or update an existing one.
      */
-    public function saveTemplate(): void
+    public function saveTemplate(MetaTemplateSubmissionService $submissions, bool $requestVerification = false): void
     {
         $business = $this->requireManager();
 
         $validated = $this->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'category' => ['required', Rule::enum(MessageTemplateCategory::class)],
+            'name' => ['required', 'string', 'max:512', 'regex:/^[a-z0-9_]+$/'],
+            'metaCategory' => ['required', 'string', Rule::in(['UTILITY', 'MARKETING', 'AUTHENTICATION'])],
             'language' => ['required', 'string', 'max:20'],
             'body' => ['required', 'string', 'max:2000'],
             'isActive' => ['boolean'],
+        ], [
+            'name.regex' => 'Use lowercase letters, numbers, and underscores only (for example: appointment_reminder).',
         ]);
 
         $attributes = [
             'name' => trim($validated['name']),
-            'category' => $validated['category'],
+            'category' => MessageTemplateCategory::WhatsAppTemplate->value,
+            'meta_category' => $validated['metaCategory'],
             'language' => trim($validated['language']) ?: 'en_US',
             'body' => trim($validated['body']),
             'is_active' => (bool) $validated['isActive'],
         ];
 
         if ($this->editingTemplateId !== null) {
-            $template = $business->messageTemplates()->findOrFail($this->editingTemplateId);
+            $template = $this->findMetaTemplate($business, $this->editingTemplateId);
             $template->update([...$attributes, ...$this->metaStateAfterEdit($template, $attributes)]);
-            $this->statusMessage = "Template \"{$template->name}\" updated.";
+            $savedLabel = "Template \"{$template->name}\" updated.";
         } else {
             $template = $business->messageTemplates()->create([
                 ...$attributes,
                 'industry' => $business->industry,
                 'is_prebuilt' => false,
             ]);
-            $this->statusMessage = "Template \"{$template->name}\" created.";
+            $savedLabel = "Template \"{$template->name}\" created.";
         }
 
         $this->resetEditor();
+
+        if (! $requestVerification) {
+            $this->statusMessage = $savedLabel;
+
+            return;
+        }
+
+        if ($submissions->submit($template) === MetaTemplateStatus::Failed) {
+            $this->errorMessage = "\"{$template->name}\" was saved, but Meta verification could not be requested: {$template->fresh()?->meta_rejection_reason}";
+
+            return;
+        }
+
+        $this->statusMessage = "\"{$template->name}\" saved and sent to Meta for verification.";
     }
 
     /**
-     * Send a WhatsApp template to Meta for approval, or resubmit it after a rejection.
+     * Save the template and immediately send it to Meta for verification.
+     */
+    public function saveAndSubmitToMeta(MetaTemplateSubmissionService $submissions): void
+    {
+        $this->saveTemplate($submissions, requestVerification: true);
+    }
+
+    /**
+     * Send a WhatsApp template to Meta for verification, or resubmit it after a rejection.
      */
     public function submitToMeta(int $templateId, MetaTemplateSubmissionService $submissions): void
     {
         $business = $this->requireManager();
-        $template = $business->messageTemplates()->findOrFail($templateId);
-
-        if (! $template->requiresMetaApproval()) {
-            return;
-        }
+        $template = $this->findMetaTemplate($business, $templateId);
 
         $this->statusMessage = null;
         $this->errorMessage = null;
@@ -169,7 +186,7 @@ class MessageTemplatesManager extends Component
     public function refreshMetaStatus(int $templateId, MetaTemplateSubmissionService $submissions): void
     {
         $business = $this->requireManager();
-        $template = $business->messageTemplates()->findOrFail($templateId);
+        $template = $this->findMetaTemplate($business, $templateId);
         $status = $submissions->refreshStatus($template);
 
         $this->statusMessage = $status !== null
@@ -178,12 +195,40 @@ class MessageTemplatesManager extends Component
     }
 
     /**
+     * Sync approved and pending templates directly from the connected Meta WhatsApp Business Account.
+     */
+    public function syncFromMeta(MetaTemplateSubmissionService $submissions): void
+    {
+        $business = $this->requireManager();
+        $this->statusMessage = null;
+        $this->errorMessage = null;
+
+        $account = $business->whatsappAccounts()
+            ->where('status', WhatsAppAccountStatus::Connected->value)
+            ->latest('id')
+            ->first();
+
+        if (! $account instanceof WhatsAppAccount) {
+            $this->errorMessage = 'Connect a WhatsApp number first before syncing templates from Meta.';
+
+            return;
+        }
+
+        try {
+            $count = $submissions->syncFromAccount($account);
+            $this->statusMessage = "Synced {$count} Meta template(s) from your WhatsApp Business Account.";
+        } catch (Throwable) {
+            $this->errorMessage = 'Could not fetch templates from Meta right now. Please verify your WhatsApp connection.';
+        }
+    }
+
+    /**
      * Toggle whether a template is active for team use.
      */
     public function toggleActive(int $templateId): void
     {
         $business = $this->requireManager();
-        $template = $business->messageTemplates()->findOrFail($templateId);
+        $template = $this->findMetaTemplate($business, $templateId);
         $template->update(['is_active' => ! $template->is_active]);
 
         $this->statusMessage = $template->is_active
@@ -192,33 +237,12 @@ class MessageTemplatesManager extends Component
     }
 
     /**
-     * Duplicate an existing template as a customizable copy.
-     */
-    public function duplicateTemplate(int $templateId): void
-    {
-        $business = $this->requireManager();
-        $source = $business->messageTemplates()->findOrFail($templateId);
-
-        $copy = $business->messageTemplates()->create([
-            'name' => $source->name.' (Copy)',
-            'category' => $source->category,
-            'industry' => $source->industry,
-            'language' => $source->language,
-            'body' => $source->body,
-            'is_active' => true,
-            'is_prebuilt' => false,
-        ]);
-
-        $this->statusMessage = "Created copy \"{$copy->name}\".";
-    }
-
-    /**
      * Delete a template from the workspace library.
      */
     public function deleteTemplate(int $templateId): void
     {
         $business = $this->requireManager();
-        $template = $business->messageTemplates()->findOrFail($templateId);
+        $template = $this->findMetaTemplate($business, $templateId);
         $name = $template->name;
         $template->delete();
 
@@ -229,35 +253,7 @@ class MessageTemplatesManager extends Component
         $this->statusMessage = "Template \"{$name}\" removed.";
     }
 
-    /**
-     * Import missing starter templates from the selected industry starter pack.
-     */
-    public function importStarterPack(MessageTemplateLibraryService $library): void
-    {
-        $business = $this->requireManager();
-        $added = $library->importIndustryPack($business, $this->importIndustry);
-
-        $this->statusMessage = $added > 0
-            ? "Imported {$added} starter template(s) for {$this->importIndustry}."
-            : "All {$this->importIndustry} starter templates are already in your library.";
-    }
-
-    /**
-     * Apply a Website Greeting template directly to the workspace WhatsApp chat button.
-     */
-    public function applyWidgetGreeting(int $templateId, WebsiteIntegrationService $websiteService): void
-    {
-        $business = $this->requireManager();
-        $template = $business->messageTemplates()->findOrFail($templateId);
-
-        $websiteService->updateWebsiteSettings($business, [
-            'widget_greeting' => $template->body,
-        ]);
-
-        $this->statusMessage = "Applied \"{$template->name}\" as your Website WhatsApp button welcome message.";
-    }
-
-    public function render(MessageTemplateLibraryService $library): View
+    public function render(): View
     {
         $user = Auth::user();
         $business = $user?->currentBusiness();
@@ -266,26 +262,36 @@ class MessageTemplatesManager extends Component
         $templates = collect();
         $counts = [
             'all' => 0,
-            MessageTemplateCategory::QuickReply->value => 0,
-            MessageTemplateCategory::WhatsAppTemplate->value => 0,
-            MessageTemplateCategory::WidgetGreeting->value => 0,
+            'approved' => 0,
+            'pending' => 0,
+            'attention' => 0,
         ];
 
         if ($business instanceof Business) {
-            $counts['all'] = $business->messageTemplates()->count();
+            $base = $business->messageTemplates()
+                ->where('category', MessageTemplateCategory::WhatsAppTemplate->value);
 
-            foreach (MessageTemplateCategory::cases() as $case) {
-                $counts[$case->value] = $business->messageTemplates()
-                    ->where('category', $case->value)
-                    ->count();
-            }
+            $counts['all'] = (clone $base)->count();
+            $counts['approved'] = (clone $base)->where('meta_status', MetaTemplateStatus::Approved->value)->count();
+            $counts['pending'] = (clone $base)->where('meta_status', MetaTemplateStatus::Pending->value)->count();
+            $counts['attention'] = (clone $base)->where(function ($query): void {
+                $query->whereNull('meta_status')
+                    ->orWhereIn('meta_status', [MetaTemplateStatus::Rejected->value, MetaTemplateStatus::Failed->value]);
+            })->count();
 
-            $query = $business->messageTemplates()
+            $query = (clone $base)
                 ->orderByDesc('is_active')
                 ->latest('id');
 
-            if ($this->categoryFilter !== 'all') {
-                $query->where('category', $this->categoryFilter);
+            if ($this->statusFilter === 'approved') {
+                $query->where('meta_status', MetaTemplateStatus::Approved->value);
+            } elseif ($this->statusFilter === 'pending') {
+                $query->where('meta_status', MetaTemplateStatus::Pending->value);
+            } elseif ($this->statusFilter === 'attention') {
+                $query->where(function ($subQuery): void {
+                    $subQuery->whereNull('meta_status')
+                        ->orWhereIn('meta_status', [MetaTemplateStatus::Rejected->value, MetaTemplateStatus::Failed->value]);
+                });
             }
 
             $term = trim($this->search);
@@ -294,7 +300,7 @@ class MessageTemplatesManager extends Component
                 $query->where(function ($subQuery) use ($term): void {
                     $subQuery->where('name', 'like', "%{$term}%")
                         ->orWhere('body', 'like', "%{$term}%")
-                        ->orWhere('industry', 'like', "%{$term}%");
+                        ->orWhere('meta_category', 'like', "%{$term}%");
                 });
             }
 
@@ -306,9 +312,14 @@ class MessageTemplatesManager extends Component
             'canManage' => $canManage,
             'templates' => $templates,
             'counts' => $counts,
-            'industries' => $library->availableIndustries(),
-            'categories' => MessageTemplateCategory::cases(),
         ]);
+    }
+
+    private function findMetaTemplate(Business $business, int $templateId): MessageTemplate
+    {
+        return $business->messageTemplates()
+            ->where('category', MessageTemplateCategory::WhatsAppTemplate->value)
+            ->findOrFail($templateId);
     }
 
     private function requireManager(): Business
@@ -329,7 +340,7 @@ class MessageTemplatesManager extends Component
      * Renaming or changing the language makes it a different template on Meta's side, so its review
      * state starts over. Editing the text of a submitted template means Meta must review it again.
      *
-     * @param  array{name: string, category: string, language: string, body: string, is_active: bool}  $attributes
+     * @param  array{name: string, category: string, meta_category: string, language: string, body: string, is_active: bool}  $attributes
      * @return array<string, mixed>
      */
     private function metaStateAfterEdit(MessageTemplate $template, array $attributes): array
@@ -338,7 +349,9 @@ class MessageTemplatesManager extends Component
             return [];
         }
 
-        if ($attributes['name'] !== $template->name || $attributes['language'] !== $template->language) {
+        if ($attributes['name'] !== $template->name
+            || $attributes['language'] !== $template->language
+            || $attributes['meta_category'] !== ($template->meta_category ?: 'UTILITY')) {
             return [
                 'meta_template_id' => null,
                 'meta_status' => null,
@@ -364,7 +377,7 @@ class MessageTemplatesManager extends Component
         $this->showEditor = false;
         $this->editingTemplateId = null;
         $this->name = '';
-        $this->category = MessageTemplateCategory::QuickReply->value;
+        $this->metaCategory = 'UTILITY';
         $this->language = 'en_US';
         $this->body = '';
         $this->isActive = true;
